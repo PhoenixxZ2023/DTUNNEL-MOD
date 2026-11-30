@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DTunnel · Acesso ao Painel</title>
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    .login-wrap {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 390px;
+      padding: 28px 24px 24px;
+    }
+    .login-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .login-form {
+      display: grid;
+      gap: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="login-wrap">
+    <section class="card login-card">
+      <div class="login-head">
+        <div class="brand-mark">DT</div>
+        <div class="brand-text">
+          <strong>DTunnel Painel</strong>
+          <small>Administração gRPC &amp; APK</small>
+        </div>
+      </div>
+      <form class="login-form" id="loginForm">
+        <label class="fld">
+          <span>Usuário</span>
+          <input type="text" id="user" value="admin" autocomplete="username" required>
+        </label>
+        <label class="fld">
+          <span>Senha</span>
+          <input type="password" id="pass" autocomplete="current-password" required autofocus>
+        </label>
+        <p class="form-error hidden" id="loginErr"></p>
+        <button class="btn primary" type="submit">Entrar no painel</button>
+      </form>
+    </section>
+  </main>
+  <script>
+    document.getElementById('loginForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const err = document.getElementById('loginErr');
+      err.classList.add('hidden');
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('user').value,
+            password: document.getElementById('pass').value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Falha no login');
+        location.reload();
+      } catch (e) {
+        err.textContent = e.message;
+        err.classList.remove('hidden');
+      }
+    });
+  </script>
+</body>
+</html>

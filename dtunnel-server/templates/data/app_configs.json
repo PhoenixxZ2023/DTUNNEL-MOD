@@ -1,0 +1,72 @@
+[
+  {
+    "name": "APP_LOGO",
+    "type": "IMAGE",
+    "value": ""
+  },
+  {
+    "name": "APP_NATIVE_BACKGROUND_COLOR",
+    "type": "COLOR",
+    "value": "#111318"
+  },
+  {
+    "name": "APP_NATIVE_CARD_COLOR",
+    "type": "COLOR",
+    "value": "#1c2028"
+  },
+  {
+    "name": "APP_NATIVE_ELEVATED_COLOR",
+    "type": "COLOR",
+    "value": "#252a34"
+  },
+  {
+    "name": "APP_NATIVE_BUTTON_COLOR",
+    "type": "COLOR",
+    "value": "#5b8cff"
+  },
+  {
+    "name": "APP_NATIVE_TEXT_COLOR",
+    "type": "COLOR",
+    "value": "#f3f4f6"
+  },
+  {
+    "name": "APP_NATIVE_INPUT_COLOR",
+    "type": "COLOR",
+    "value": "#161a22"
+  },
+  {
+    "name": "APP_NATIVE_BORDER_COLOR",
+    "type": "COLOR",
+    "value": "#2d3545"
+  },
+  {
+    "name": "APP_NATIVE_MENU_CARD_COLOR",
+    "type": "COLOR",
+    "value": "#1c2028"
+  },
+  {
+    "name": "APP_NATIVE_MENU_ITEM_TITLE_COLOR",
+    "type": "COLOR",
+    "value": "#f3f4f6"
+  },
+  {
+    "name": "APP_NATIVE_STATUS_COLOR",
+    "type": "COLOR",
+    "value": "#2dd4a7"
+  },
+  {
+    "name": "APP_NATIVE_DIALOG_COLOR",
+    "type": "COLOR",
+    "value": "#1c2028"
+  },
+  {
+    "name": "APP_LAYOUT_WEBVIEW_ENABLED",
+    "type": "BOOLEAN",
+    "value": false
+  },
+  {
+    "name": "APP_LAYOUT_WEBVIEW",
+    "type": "HTML",
+    "value": ""
+  }
+]

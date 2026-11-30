@@ -1,0 +1,542 @@
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const grpc = require('@grpc/grpc-js');
+const protoLoader = require('@grpc/proto-loader');
+
+const { PanelAuth, COOKIE_NAME } = require('./panel_auth');
+const { sha256Hex, loadPrivateKey, signPayload } = require('./crypto');
+const schema = require('./schema');
+const { ThemeStore } = require('./themes');
+const { ApkBuilder } = require('./apk_builder');
+
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DATA_DIR = process.env.DT_DATA_DIR || path.join(ROOT_DIR, 'data');
+const CERTS_DIR = process.env.DT_CERTS_DIR || path.join(ROOT_DIR, 'certs');
+const KEYS_DIR = process.env.DT_KEYS_DIR || '/root/secure';
+const PROTOS_DIR = path.join(ROOT_DIR, 'protos');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+const LOG_FILE = process.env.DT_LOG_FILE || '/var/log/dtunnel-server.log';
+
+const PUBLIC_HOST = process.env.DT_PUBLIC_HOST || '0.0.0.0';
+const GRPC_PORT = Number(process.env.DT_GRPC_PORT || 8443);
+const PANEL_PORT = Number(process.env.DT_PANEL_PORT || 8080);
+const USE_TLS = String(process.env.DT_TLS || '1') !== '0';
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(CERTS_DIR, { recursive: true });
+
+const FILES = {
+  configs: path.join(DATA_DIR, 'configs.json'),
+  categories: path.join(DATA_DIR, 'categories.json'),
+  cdns: path.join(DATA_DIR, 'cdns.json'),
+  texts: path.join(DATA_DIR, 'texts.json'),
+  app_configs: path.join(DATA_DIR, 'app_configs.json'),
+};
+
+for (const [key, target] of Object.entries(FILES)) {
+  if (!fs.existsSync(target)) {
+    const tpl = path.join(ROOT_DIR, 'templates', 'data', `${key}.json`);
+    if (fs.existsSync(tpl)) {
+      fs.copyFileSync(tpl, target);
+    } else {
+      fs.writeFileSync(target, '[]\n');
+    }
+  }
+}
+
+function readJsonArray(key) {
+  const file = FILES[key];
+  if (!file || !fs.existsSync(file)) return [];
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return Array.isArray(raw) ? raw : [];
+}
+
+function writeJsonArray(key, data) {
+  const file = FILES[key];
+  if (!file) throw new Error('Recurso inválido.');
+  if (fs.existsSync(file)) {
+    fs.copyFileSync(file, `${file}.bak`);
+  }
+  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
+}
+
+function restoreJsonArray(key) {
+  const file = FILES[key];
+  const bak = `${file}.bak`;
+  if (!file || !fs.existsSync(bak)) {
+    throw new Error('Nenhum arquivo de backup (.bak) disponível.');
+  }
+  fs.copyFileSync(bak, file);
+  return readJsonArray(key);
+}
+
+const themeStore = new ThemeStore({
+  dataDir: DATA_DIR,
+  templateAppConfigsFile: path.join(ROOT_DIR, 'templates', 'data', 'app_configs.json'),
+});
+
+const apkBuilder = new ApkBuilder({
+  certsDir: CERTS_DIR,
+  keysDir: KEYS_DIR,
+  publicHost: PUBLIC_HOST,
+  grpcPort: GRPC_PORT,
+  panelPort: PANEL_PORT,
+  tls: USE_TLS,
+});
+
+const auth = new PanelAuth({
+  dataDir: DATA_DIR,
+  defaultUser: process.env.DT_PANEL_USER || 'admin',
+  defaultPass: process.env.DT_PANEL_PASS || 'admin1234',
+});
+
+// ============================================================================
+// gRPC Server
+// ============================================================================
+const loaderOpts = {
+  keepCase: true,
+  longs: String,
+  enums: String,
+  defaults: true,
+  oneofs: true,
+};
+
+function loadProto(fileName) {
+  const pkgDef = protoLoader.loadSync(path.join(PROTOS_DIR, fileName), loaderOpts);
+  return grpc.loadPackageDefinition(pkgDef);
+}
+
+const textProto = loadProto('text.proto');
+const deviceProto = loadProto('device.proto');
+const configProto = loadProto('config.proto');
+const appConfigProto = loadProto('appconfig.proto');
+
+const replyPrivateKey = loadPrivateKey(KEYS_DIR);
+
+function attachSignature(call, payloadStr) {
+  const sig = signPayload(payloadStr, replyPrivateKey);
+  if (sig) {
+    const md = new grpc.Metadata();
+    md.set('x-reply-sig', sig);
+    call.sendMetadata(md);
+  }
+}
+
+function normalizeConfigForApp(c) {
+  const out = { ...c };
+  if (out.category && typeof out.category === 'object') {
+    out.category_id = out.category.id;
+  }
+  return out;
+}
+
+function toApiFormat(c) {
+  return {
+    id: c.id,
+    name: c.name || '',
+    mode: c.mode || c.type || 'SSH_PROXY',
+    status: c.status || 'ACTIVE',
+    sorter: Number(c.sorter || 1),
+    description: c.description || '',
+    category: c.category || (c.category_id ? { id: c.category_id } : null),
+    server: c.server || { host: c.server_host || c.host || '', port: Number(c.server_port || c.port || 443) },
+    proxy: c.proxy || { host: c.proxy_host || '', port: Number(c.proxy_port || 80) },
+    payload: c.payload || '',
+    sni: c.sni || '',
+    tls_version: c.tls_version || c.tls || 'TLSv1.2',
+    auth: c.auth || {
+      username: c.username || '',
+      password: c.password || '',
+      v2ray_uuid: c.uuid || '',
+    },
+    udp_servers: Array.isArray(c.udp_servers) ? c.udp_servers : [],
+    dns: Array.isArray(c.dns) ? c.dns : [],
+    udp_port: Number(c.udp_port || 7300),
+    config_v2ray: c.config_v2ray || '',
+    config_openvpn: c.config_openvpn || '',
+    icon: c.icon || '',
+  };
+}
+
+let grpcServerState = { active: false, port: GRPC_PORT };
+
+function startGrpc() {
+  const server = new grpc.Server();
+
+  server.addService(configProto.com.app.config.ConfigService.service, {
+    GetConfig(call, callback) {
+      try {
+        const list = readJsonArray('configs')
+          .filter((c) => (c.status || 'ACTIVE') === 'ACTIVE')
+          .map(normalizeConfigForApp);
+        const payload = JSON.stringify(list);
+        attachSignature(call, payload);
+        callback(null, { data: payload });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+    getCategories(call, callback) {
+      try {
+        const cats = readJsonArray('categories')
+          .filter((c) => (c.status || 'ACTIVE') === 'ACTIVE')
+          .map((c, i) => ({
+            id: Number(c.id || i + 1),
+            name: String(c.name || ''),
+            color: String(c.color || '#5b8cff'),
+            order: Number(c.sorter ?? c.order ?? i + 1),
+          }));
+        attachSignature(call, JSON.stringify(cats));
+        callback(null, { data: cats });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+    getEndpoints(call, callback) {
+      try {
+        const endpoints = readJsonArray('cdns').map((e, i) => ({
+          id: String(e.id || i + 1),
+          name: String(e.name || ''),
+          type: String(e.type || 'CDN'),
+          value: String(e.value || ''),
+        }));
+        attachSignature(call, JSON.stringify(endpoints));
+        callback(null, { data: endpoints });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+    getHash(call, callback) {
+      try {
+        const combined = JSON.stringify({
+          configs: readJsonArray('configs'),
+          categories: readJsonArray('categories'),
+          cdns: readJsonArray('cdns'),
+        });
+        const hash = sha256Hex(combined);
+        attachSignature(call, hash);
+        callback(null, { hash });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+  });
+
+  server.addService(appConfigProto.com.app.appConfig.AppConfigService.service, {
+    GetAppConfig(call, callback) {
+      try {
+        const activeConfigs = themeStore.getActiveConfigs();
+        const items = activeConfigs.map((row) => {
+          const type = String(row.type || 'STRING').toUpperCase();
+          const base = { name: String(row.name || ''), type };
+          if (type === 'BOOLEAN' || typeof row.value === 'boolean') {
+            base.bool_value = Boolean(row.value);
+          } else if (type === 'INTEGER' || typeof row.value === 'number') {
+            base.int_value = Number(row.value || 0);
+          } else if (row.value && typeof row.value === 'object' && 'selected' in row.value) {
+            base.string_value = String(row.value.selected ?? '');
+          } else {
+            base.string_value = String(row.value ?? '');
+          }
+          return base;
+        });
+        attachSignature(call, JSON.stringify(items));
+        callback(null, { data: items });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+    getHash(call, callback) {
+      try {
+        const hash = sha256Hex(JSON.stringify(themeStore.getActiveConfigs()));
+        attachSignature(call, hash);
+        callback(null, { hash });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+  });
+
+  server.addService(textProto.com.app.appText.TextService.service, {
+    getTexts(call, callback) {
+      try {
+        const texts = readJsonArray('texts').map((t) => ({
+          label: String(t.label || ''),
+          text: String(t.text || ''),
+        }));
+        attachSignature(call, JSON.stringify(texts));
+        callback(null, { texts });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+    getHash(call, callback) {
+      try {
+        const hash = sha256Hex(JSON.stringify(readJsonArray('texts')));
+        attachSignature(call, hash);
+        callback(null, { hash });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
+  });
+
+  const noop = (call, callback) => callback(null, {});
+  server.addService(deviceProto.com.app.device.DeviceService.service, {
+    SaveDevice: noop,
+    SaveUsername: noop,
+    SaveFcmToken: noop,
+    UpdateLastSeen: noop,
+    UpdateLocation: noop,
+  });
+
+  let creds;
+  const serverPemPath = path.join(CERTS_DIR, 'server.pem');
+  const serverKeyPath = path.join(KEYS_DIR, 'server.key');
+  if (USE_TLS) {
+    const cert = fs.readFileSync(serverPemPath);
+    const key = fs.readFileSync(serverKeyPath);
+    require('tls').createSecureContext({ cert, key });
+    creds = grpc.ServerCredentials.createSsl(
+      null,
+      [{ cert_chain: cert, private_key: key }],
+      false
+    );
+  } else {
+    creds = grpc.ServerCredentials.createInsecure();
+  }
+
+  server.bindAsync(`0.0.0.0:${GRPC_PORT}`, creds, (err, boundPort) => {
+    if (err) {
+      console.error('[gRPC] Falha ao iniciar:', err.message);
+      grpcServerState = { active: false, port: GRPC_PORT };
+      return;
+    }
+    grpcServerState = { active: true, port: boundPort };
+    console.log(`[gRPC] Escutando na porta ${boundPort} (${USE_TLS ? 'TLS' : 'h2c'})`);
+  });
+}
+
+// ============================================================================
+// HTTP Admin Panel
+// ============================================================================
+const app = express();
+app.use(express.json({ limit: '10mb' }));
+app.use(auth.middleware(path.join(PUBLIC_DIR, 'login.html')));
+app.use(express.static(PUBLIC_DIR));
+
+app.post('/api/auth/login', (req, res) => {
+  const { username, password } = req.body || {};
+  if (!auth.verify(username, password)) {
+    return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
+  }
+  const token = auth.createSession(String(username || '').trim());
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  auth.destroySession(req.sessionToken);
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/state', (_req, res) => {
+  res.json(auth.state());
+});
+
+app.post('/api/auth/change', (req, res) => {
+  try {
+    const { current, newPassword } = req.body || {};
+    auth.changePassword(current, newPassword);
+    const st = auth.state();
+    const token = auth.createSession(st.user);
+    res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.get('/api/status', (_req, res) => {
+  res.json({
+    grpc: grpcServerState,
+    dataDir: DATA_DIR,
+    host: PUBLIC_HOST,
+    tls: USE_TLS,
+  });
+});
+
+app.get('/api/config-schema', (_req, res) => {
+  res.json(schema);
+});
+
+app.get('/api/configs/export', (req, res) => {
+  const formato = String(req.query.formato || 'app');
+  const list = readJsonArray('configs');
+  res.json(formato === 'api' ? list.map(toApiFormat) : list.map(normalizeConfigForApp));
+});
+
+app.post('/api/configs/import', (req, res) => {
+  try {
+    const raw = req.body && req.body.data;
+    if (!Array.isArray(raw)) throw new Error('O JSON importado precisa ser uma lista de conexões.');
+    const isApi = raw.some((item) => item && typeof item.server === 'object');
+    const normalized = raw.map((item, idx) => ({
+      ...item,
+      id: item.id || Date.now() + idx,
+      status: item.status || 'ACTIVE',
+      mode: item.mode || item.type || 'SSH_PROXY',
+      type: item.type || item.mode || 'SSH_PROXY',
+    }));
+    writeJsonArray('configs', normalized);
+    res.json({ ok: true, count: normalized.length, formato: isApi ? 'api' : 'app' });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Temas do aplicativo
+app.get('/api/app-themes', (_req, res) => {
+  res.json(themeStore.list());
+});
+
+app.post('/api/app-themes', (req, res) => {
+  try {
+    const theme = themeStore.create(req.body || {});
+    res.json(theme);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.post('/api/app-themes/import', (req, res) => {
+  try {
+    const { name, appConfigs } = req.body || {};
+    if (!Array.isArray(appConfigs)) throw new Error('Arquivo de tema inválido (appConfigs ausente).');
+    const theme = themeStore.create({ name: name || 'Tema Importado', appConfigs });
+    res.json(theme);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.get('/api/app-themes/:id', (req, res) => {
+  const theme = themeStore.get(req.params.id);
+  if (!theme) return res.status(404).json({ error: 'Tema não encontrado.' });
+  res.json(theme);
+});
+
+app.put('/api/app-themes/:id', (req, res) => {
+  try {
+    const theme = themeStore.update(req.params.id, req.body || {});
+    res.json(theme);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.post('/api/app-themes/:id/activate', (req, res) => {
+  try {
+    const result = themeStore.activate(req.params.id);
+    res.json(result);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.delete('/api/app-themes/:id', (req, res) => {
+  try {
+    themeStore.remove(req.params.id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+// Build APK endpoints
+app.get('/api/build-info', (_req, res) => {
+  res.json(apkBuilder.info());
+});
+
+app.get('/api/build-keys/:name', (req, res) => {
+  const allowed = new Set(['ca.pem', 'server_reply_key.json']);
+  const name = req.params.name;
+  if (!allowed.has(name)) return res.status(404).json({ error: 'Chave não disponível.' });
+  const file = path.join(CERTS_DIR, name);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'Arquivo ainda não gerado.' });
+  res.download(file, name);
+});
+
+app.post('/api/build', (_req, res) => {
+  try {
+    const job = apkBuilder.startBuild();
+    res.json(job);
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+app.get('/api/build/current', (_req, res) => {
+  res.json({ job: apkBuilder.getCurrentJob() });
+});
+
+app.get('/api/build/:id', (req, res) => {
+  const job = apkBuilder.getJob(req.params.id);
+  if (!job) return res.status(404).json({ error: 'Build não encontrado.' });
+  res.json(job);
+});
+
+app.get('/api/build/:id/download', (req, res) => {
+  const job = apkBuilder.getJob(req.params.id);
+  if (!job || job.status !== 'done' || !fs.existsSync(job.apkPath)) {
+    return res.status(404).json({ error: 'APK não disponível para download.' });
+  }
+  res.download(job.apkPath, 'DTunnel_mod_signed.apk');
+});
+
+// Logs
+app.get('/api/logs', (req, res) => {
+  const n = Math.min(Math.max(Number(req.query.n || 300), 10), 2000);
+  if (!fs.existsSync(LOG_FILE)) {
+    return res.json({ lines: ['(arquivo de log ainda não criado)'] });
+  }
+  const lines = fs.readFileSync(LOG_FILE, 'utf8').split(/\r?\n/).filter(Boolean);
+  res.json({ lines: lines.slice(-n) });
+});
+
+// CRUD genérico dos JSONs (configs, categories, cdns, texts, app_configs)
+app.get('/api/:resource', (req, res) => {
+  const { resource } = req.params;
+  if (!FILES[resource]) return res.status(404).json({ error: 'Recurso desconhecido.' });
+  res.json({ data: readJsonArray(resource) });
+});
+
+app.put('/api/:resource', (req, res) => {
+  const { resource } = req.params;
+  if (!FILES[resource]) return res.status(404).json({ error: 'Recurso desconhecido.' });
+  const { data, force } = req.body || {};
+  if (!Array.isArray(data)) return res.status(400).json({ error: 'Payload inválido (esperado array).' });
+  if (!data.length && !force) {
+    return res.status(400).json({ error: 'Confirme para apagar todos os itens.' });
+  }
+  writeJsonArray(resource, data);
+  res.json({ ok: true, count: data.length });
+});
+
+app.post('/api/:resource/restore', (req, res) => {
+  const { resource } = req.params;
+  if (!FILES[resource]) return res.status(404).json({ error: 'Recurso desconhecido.' });
+  try {
+    const data = restoreJsonArray(resource);
+    res.json({ ok: true, count: data.length });
+  } catch (e) {
+    res.status(400).json({ error: e.message });
+  }
+});
+
+startGrpc();
+app.listen(PANEL_PORT, '0.0.0.0', () => {
+  console.log(`[Painel] Escutando em http://0.0.0.0:${PANEL_PORT}`);
+});

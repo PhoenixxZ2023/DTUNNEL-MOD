@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DTunnel · Painel Administrativo</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/theme.css">
+</head>
+<body>
+  <div class="app">
+    <div class="sidebar-overlay" id="sidebarOverlay"></div>
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-mark">DT</div>
+        <div class="brand-text">
+          <strong>DTunnel</strong>
+          <small>Servidor gRPC</small>
+        </div>
+      </div>
+
+      <nav id="tabs" aria-label="Seções do painel">
+        <button class="tab active" type="button" data-file="configs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12h16M12 4v16"/><circle cx="12" cy="12" r="8"/></svg>
+          <span>Conexões</span>
+        </button>
+        <button class="tab" type="button" data-file="categories">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h7l2 2h9v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+          <span>Categorias</span>
+        </button>
+        <button class="tab" type="button" data-file="cdns">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>
+          <span>Endpoints</span>
+        </button>
+        <button class="tab" type="button" data-file="app_configs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+          <span>Aplicativo</span>
+        </button>
+        <button class="tab" type="button" data-file="texts">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h12M4 18h8"/></svg>
+          <span>Textos</span>
+        </button>
+        <button class="tab" type="button" data-file="build">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+          <span>Build APK</span>
+        </button>
+        <button class="tab" type="button" data-file="logs">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>
+          <span>Logs</span>
+        </button>
+      </nav>
+
+      <div class="side-foot">
+        <button class="side-action" id="changePass" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
+          <span>Alterar senha</span>
+        </button>
+        <p class="side-version">DTunnel gRPC · v1.2</p>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <button class="menu-toggle" id="menuToggle" type="button" aria-label="Abrir menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div class="page-heading">
+          <span class="eyebrow">PAINEL DE CONTROLE</span>
+          <h1 id="pageTitle">Conexões</h1>
+          <p id="pageSub">Gerencie as conexões entregues ao aplicativo.</p>
+        </div>
+        <div class="status-pill" id="status">
+          <span class="dot"></span>
+          <span>Verificando…</span>
+        </div>
+      </header>
+
+      <main class="content">
+        <div class="toolbar">
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input type="search" id="search" placeholder="Filtrar itens…">
+            <kbd>/</kbd>
+          </div>
+          <span class="count" id="count"></span>
+          <div class="toolbar-actions">
+            <button class="btn ghost" id="reload" type="button" title="Recarregar">Atualizar</button>
+            <button class="btn ghost" id="restore" type="button" title="Restaurar backup (.bak)">Restaurar</button>
+            <button class="btn ghost" id="import" type="button">Importar</button>
+            <button class="btn ghost" id="export" type="button">Exportar</button>
+            <button class="btn primary" id="add" type="button">+ Novo</button>
+            <button class="btn success" id="save" type="button">Salvar</button>
+          </div>
+          <input type="file" id="importFile" class="hidden" accept=".json,application/json">
+        </div>
+
+        <div id="editor"></div>
+        <div class="logs hidden">
+          <div class="logs-head">
+            <strong>Log do servidor gRPC</strong>
+            <span class="muted">Últimas 300 linhas</span>
+          </div>
+          <pre class="logs-body" id="logs"></pre>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="dirty-bar" id="dirtyBar">
+    <span>Existem <strong>alterações não salvas</strong> nesta aba.</span>
+    <button class="btn success" id="dirtySave" type="button">Salvar agora</button>
+  </div>
+
+  <div class="modal hidden" id="modal"></div>
+
+  <div class="modal hidden" id="passModal">
+    <div class="modal-box modal-sm">
+      <div class="modal-head">
+        <div class="modal-title">
+          <h2>Alterar senha</h2>
+          <small>Credencial de acesso ao painel web</small>
+        </div>
+        <button class="icon-btn" id="passClose" type="button" aria-label="Fechar">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-hint" id="passHint"></p>
+        <div class="form-grid" style="grid-template-columns:1fr;">
+          <label class="fld">
+            <span>Senha atual</span>
+            <input type="password" id="passCurrent" autocomplete="current-password">
+          </label>
+          <label class="fld">
+            <span>Nova senha (mín. 8 caracteres)</span>
+            <input type="password" id="passNew" autocomplete="new-password">
+          </label>
+          <label class="fld">
+            <span>Confirmar nova senha</span>
+            <input type="password" id="passConfirm" autocomplete="new-password">
+          </label>
+        </div>
+        <p class="form-error hidden" id="passError"></p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" id="passCancel" type="button">Cancelar</button>
+        <button class="btn primary" id="passSave" type="button">Atualizar senha</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
