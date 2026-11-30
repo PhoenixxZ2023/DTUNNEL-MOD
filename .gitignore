@@ -1,0 +1,12 @@
+node_modules/
+*.pem
+*.key
+*.jks
+*.keystore
+*.env
+!*.env.example
+dtunnel-server/data/*.bak
+dtunnel-mod/work/
+dtunnel-mod/dist/
+dtunnel-mod/certs/
+dtunnel-mod/apk/*.apk
