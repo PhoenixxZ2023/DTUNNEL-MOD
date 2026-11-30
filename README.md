@@ -6,12 +6,10 @@ Repositório oficial: [`PhoenixxZ2023/DTUNNEL-Mod`](https://github.com/PhoenixxZ
 
 ---
 
-## Instalação a partir deste ZIP
-
-Extraia o pacote em uma pasta própria e execute, nessa pasta:
+## Instalação 
 
 ```bash
-sudo bash menu.sh
+curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/DTUNNEL-MOD/main/install.sh -o /tmp/dtunnel-install.sh && bash /tmp/dtunnel-install.sh
 ```
 
 Escolha a opção 01. O menu copia os arquivos locais para /opt/dtunnel-repo.
