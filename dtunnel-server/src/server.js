@@ -9,11 +9,12 @@ const { sha256Hex, loadPrivateKey, signPayload } = require('./crypto');
 const schema = require('./schema');
 const { ThemeStore } = require('./themes');
 const { ApkBuilder } = require('./apk_builder');
+const { LoginLimiter, RateLimiter, peerIp } = require('./limits');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = process.env.DT_DATA_DIR || path.join(ROOT_DIR, 'data');
 const CERTS_DIR = process.env.DT_CERTS_DIR || path.join(ROOT_DIR, 'certs');
-const KEYS_DIR = process.env.DT_KEYS_DIR || '/root/secure';
+const KEYS_DIR = process.env.DT_KEYS_DIR || '/var/lib/dtunnel/secure';
 const PROTOS_DIR = path.join(ROOT_DIR, 'protos');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const LOG_FILE = process.env.DT_LOG_FILE || '/var/log/dtunnel-server.log';
@@ -21,7 +22,12 @@ const LOG_FILE = process.env.DT_LOG_FILE || '/var/log/dtunnel-server.log';
 const PUBLIC_HOST = process.env.DT_PUBLIC_HOST || '0.0.0.0';
 const GRPC_PORT = Number(process.env.DT_GRPC_PORT || 8443);
 const PANEL_PORT = Number(process.env.DT_PANEL_PORT || 8080);
+// Endereço de escuta do painel. Use 127.0.0.1 quando houver Nginx (HTTPS) na frente.
+const PANEL_BIND = process.env.DT_PANEL_BIND || '0.0.0.0';
 const USE_TLS = String(process.env.DT_TLS || '1') !== '0';
+// Requisições gRPC por minuto por IP (0 desativa). Atenua varredura em massa das configurações.
+const GRPC_RATE_LIMIT = Number(process.env.DT_GRPC_RATE_LIMIT ?? 300);
+const LOG_TAIL_BYTES = 512 * 1024;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(CERTS_DIR, { recursive: true });
@@ -161,8 +167,30 @@ function toApiFormat(c) {
 
 let grpcServerState = { active: false, port: GRPC_PORT };
 
+const grpcLimiter = new RateLimiter({ max: GRPC_RATE_LIMIT, windowMs: 60 * 1000 });
+
+// Envolve cada método com limite de requisições por IP.
+function guardService(handlers) {
+  const out = {};
+  for (const [name, fn] of Object.entries(handlers)) {
+    out[name] = (call, callback) => {
+      const ip = peerIp(call.getPeer && call.getPeer());
+      if (!grpcLimiter.allow(ip)) {
+        if (grpcLimiter.shouldWarn(ip)) {
+          console.warn(`[gRPC] Limite de requisições excedido por ${ip} (${GRPC_RATE_LIMIT}/min).`);
+        }
+        return callback({ code: grpc.status.RESOURCE_EXHAUSTED, message: 'Too many requests' });
+      }
+      return fn(call, callback);
+    };
+  }
+  return out;
+}
+
 function startGrpc() {
   const server = new grpc.Server();
+  const rawAddService = server.addService.bind(server);
+  server.addService = (def, handlers) => rawAddService(def, guardService(handlers));
 
   server.addService(configProto.com.app.config.ConfigService.service, {
     GetConfig(call, callback) {
@@ -322,23 +350,62 @@ function startGrpc() {
 // HTTP Admin Panel
 // ============================================================================
 const app = express();
+app.disable('x-powered-by');
+// Só confia em X-Forwarded-* vindo do proxy local (Nginx). Necessário para req.ip e req.secure corretos.
+app.set('trust proxy', 'loopback');
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  if (req.secure) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  }
+  next();
+});
+
 app.use(express.json({ limit: '10mb' }));
 app.use(auth.middleware(path.join(PUBLIC_DIR, 'login.html')));
 app.use(express.static(PUBLIC_DIR));
 
+const loginLimiter = new LoginLimiter({ maxFails: 5, windowMs: 15 * 60 * 1000, lockMs: 15 * 60 * 1000 });
+
+// A flag Secure só é enviada quando a conexão chegou por HTTPS (ou DT_COOKIE_SECURE=1),
+// para não quebrar o acesso direto por HTTP em instalações sem Nginx.
+function sessionCookie(req, token) {
+  const flags = ['Path=/', 'HttpOnly', 'SameSite=Strict'];
+  if (token) flags.push(`Max-Age=${12 * 60 * 60}`);
+  else flags.push('Max-Age=0');
+  if (req.secure || process.env.DT_COOKIE_SECURE === '1') flags.push('Secure');
+  return `${COOKIE_NAME}=${token ? encodeURIComponent(token) : ''}; ${flags.join('; ')}`;
+}
+
+// Retorna true (e já responde 429) se o IP estiver bloqueado por excesso de falhas.
+function rejectIfLocked(req, res) {
+  const wait = loginLimiter.retryAfter(req.ip);
+  if (!wait) return false;
+  res.setHeader('Retry-After', String(wait));
+  res.status(429).json({ error: `Muitas tentativas. Tente novamente em ${Math.ceil(wait / 60)} min.` });
+  return true;
+}
+
 app.post('/api/auth/login', (req, res) => {
+  if (rejectIfLocked(req, res)) return;
   const { username, password } = req.body || {};
   if (!auth.verify(username, password)) {
+    loginLimiter.fail(req.ip);
+    console.warn(`[Painel] Falha de login de ${req.ip}`);
     return res.status(401).json({ error: 'Usuário ou senha inválidos.' });
   }
+  loginLimiter.success(req.ip);
   const token = auth.createSession(String(username || '').trim());
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`);
+  res.setHeader('Set-Cookie', sessionCookie(req, token));
   res.json({ ok: true });
 });
 
 app.post('/api/auth/logout', (req, res) => {
   auth.destroySession(req.sessionToken);
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`);
+  res.setHeader('Set-Cookie', sessionCookie(req, null));
   res.json({ ok: true });
 });
 
@@ -347,12 +414,18 @@ app.get('/api/auth/state', (_req, res) => {
 });
 
 app.post('/api/auth/change', (req, res) => {
+  if (rejectIfLocked(req, res)) return;
   try {
     const { current, newPassword } = req.body || {};
-    auth.changePassword(current, newPassword);
+    try {
+      auth.changePassword(current, newPassword);
+    } catch (e) {
+      if (/atual incorreta/i.test(e.message)) loginLimiter.fail(req.ip);
+      throw e;
+    }
     const st = auth.state();
     const token = auth.createSession(st.user);
-    res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict`);
+    res.setHeader('Set-Cookie', sessionCookie(req, token));
     res.json({ ok: true });
   } catch (e) {
     res.status(400).json({ error: e.message });
@@ -502,8 +575,23 @@ app.get('/api/logs', (req, res) => {
   if (!fs.existsSync(LOG_FILE)) {
     return res.json({ lines: ['(arquivo de log ainda não criado)'] });
   }
-  const lines = fs.readFileSync(LOG_FILE, 'utf8').split(/\r?\n/).filter(Boolean);
-  res.json({ lines: lines.slice(-n) });
+  try {
+    // Lê só o final do arquivo (evita carregar logs enormes na memória).
+    const fd = fs.openSync(LOG_FILE, 'r');
+    try {
+      const { size } = fs.fstatSync(fd);
+      const len = Math.min(size, LOG_TAIL_BYTES);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      let lines = buf.toString('utf8').split(/\r?\n/);
+      if (size > len) lines = lines.slice(1); // primeira linha pode estar cortada
+      res.json({ lines: lines.filter(Boolean).slice(-n) });
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (e) {
+    res.status(500).json({ error: `Não foi possível ler o log: ${e.message}` });
+  }
 });
 
 // CRUD genérico dos JSONs (configs, categories, cdns, texts, app_configs)
@@ -536,7 +624,15 @@ app.post('/api/:resource/restore', (req, res) => {
   }
 });
 
+if (!auth.state().custom && !process.env.DT_PANEL_PASS) {
+  console.warn('[Painel] AVISO: usando a senha padrão. Defina DT_PANEL_PASS ou altere a senha no painel.');
+}
+const panelIsLoopback = PANEL_BIND === '127.0.0.1' || PANEL_BIND === '::1';
+if (!panelIsLoopback) {
+  console.warn('[Painel] AVISO: painel acessível por HTTP sem criptografia. Use Nginx + SSL (menu 05) e DT_PANEL_BIND=127.0.0.1.');
+}
+
 startGrpc();
-app.listen(PANEL_PORT, '0.0.0.0', () => {
-  console.log(`[Painel] Escutando em http://0.0.0.0:${PANEL_PORT}`);
+app.listen(PANEL_PORT, PANEL_BIND, () => {
+  console.log(`[Painel] Escutando em http://${PANEL_BIND}:${PANEL_PORT}`);
 });

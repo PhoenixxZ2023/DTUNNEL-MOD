@@ -26,7 +26,14 @@ APP_DIR="/opt/dtunnel-server"
 ENV_FILE="/etc/dtunnel-server.env"
 BUILD_ENV_FILE="/etc/dtunnel-apk-build.env"
 CERTS_DIR="${APP_DIR}/certs"
-KEYS_DIR="/root/secure"
+DATA_DIR="${APP_DIR}/data"
+SERVICE_USER="dtunnel"
+# Chaves do serviço (server.key etc.). Instalações antigas ainda podem tê-las em /root/secure
+# até rodar a reinstalação (opção 01), que migra tudo.
+KEYS_DIR="/var/lib/dtunnel/secure"
+LEGACY_KEYS_DIR="/root/secure"
+# Chave privada da CA: fica apenas com o root.
+CA_KEY_DIR="/root/secure"
 NGINX_SITE="/etc/nginx/sites-available/dtunnel-panel"
 LOG_FILE="/var/log/dtunnel-server.log"
 
@@ -151,6 +158,32 @@ get_ram_usage() {
   free -m | awk '/^Mem:/ {printf "%sMB / %sMB", $3, $2}'
 }
 
+ufw_active() {
+  command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"
+}
+
+# true quando o painel só escuta em localhost (atrás do Nginx + SSL).
+panel_is_private() {
+  grep -qE '^DT_PANEL_BIND=(127\.0\.0\.1|::1)$' "${ENV_FILE}" 2>/dev/null
+}
+
+panel_url() {
+  if panel_is_private; then
+    echo "https://${DT_PUBLIC_HOST}"
+  else
+    echo "http://${DT_PUBLIC_HOST}:${DT_PANEL_PORT}"
+  fi
+}
+
+# Caminho da server.key (novo local; cai para o antigo se ainda não migrou).
+server_key_path() {
+  if [[ -f "${KEYS_DIR}/server.key" ]]; then
+    echo "${KEYS_DIR}/server.key"
+  else
+    echo "${LEGACY_KEYS_DIR}/server.key"
+  fi
+}
+
 # ==============================================================================
 # AÇÕES DO GERENCIADOR
 # ==============================================================================
@@ -197,9 +230,12 @@ install_panel() {
     "${repo_base}/dtunnel-server/install.sh" "${host}" "${grpc_port}" "${panel_port}"
   fi
 
-  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  if ufw_active; then
     ufw allow "${grpc_port}/tcp" >/dev/null 2>&1 || true
-    ufw allow "${panel_port}/tcp" >/dev/null 2>&1 || true
+    # Com Nginx na frente (painel só em localhost) a porta do painel não deve ficar aberta.
+    if ! panel_is_private; then
+      ufw allow "${panel_port}/tcp" >/dev/null 2>&1 || true
+    fi
   fi
 
   echo -e "${G}INSTALAÇÃO CONCLUÍDA COM SUCESSO!${NC}"
@@ -250,13 +286,18 @@ configure_domain() {
 
   set_env_var "DT_PUBLIC_HOST" "${domain}"
 
-  if [[ -f "${CERTS_DIR}/ca.pem" && -f "${KEYS_DIR}/ca.key" && -f "${KEYS_DIR}/server.key" ]]; then
+  local server_key
+  server_key="$(server_key_path)"
+  if [[ -f "${CERTS_DIR}/ca.pem" && -f "${CA_KEY_DIR}/ca.key" && -f "${server_key}" ]]; then
     echo -e "${C}==> REGENERANDO CERTIFICADO TLS GRPC PARA ${W}${domain}${C}...${NC}"
-    openssl req -new -key "${KEYS_DIR}/server.key" -subj "/CN=${domain}" -out /tmp/dt_server.csr 2>/dev/null
-    printf "subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n" "${domain}" > /tmp/dt_ext.cnf
-    openssl x509 -req -in /tmp/dt_server.csr -CA "${CERTS_DIR}/ca.pem" -CAkey "${KEYS_DIR}/ca.key" \
-      -CAcreateserial -out "${CERTS_DIR}/server.pem" -days 3650 -sha256 -extfile /tmp/dt_ext.cnf 2>/dev/null
-    rm -f /tmp/dt_server.csr /tmp/dt_ext.cnf
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    openssl req -new -key "${server_key}" -subj "/CN=${domain}" -out "${tmp_dir}/server.csr" 2>/dev/null
+    printf "subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n" "${domain}" > "${tmp_dir}/ext.cnf"
+    openssl x509 -req -in "${tmp_dir}/server.csr" -CA "${CERTS_DIR}/ca.pem" -CAkey "${CA_KEY_DIR}/ca.key" \
+      -CAcreateserial -out "${CERTS_DIR}/server.pem" -days 3650 -sha256 -extfile "${tmp_dir}/ext.cnf" 2>/dev/null
+    rm -rf "${tmp_dir}"
+    chmod 644 "${CERTS_DIR}/server.pem"
   fi
 
   read -rp "$(echo -e "${C}ATIVAR PROXY REVERSO NGINX ${Y}(${W}PORTAS 80/443${Y})${C} PARA O PAINEL? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" setup_nginx
@@ -289,23 +330,44 @@ EOF
     rm -f /etc/nginx/sites-enabled/default
     nginx -t && systemctl reload nginx
 
-    if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+    if ufw_active; then
       ufw allow 'Nginx Full' >/dev/null 2>&1 || true
     fi
 
     read -rp "$(echo -e "${C}EMITIR CERTIFICADO SSL LET'S ENCRYPT AGORA? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" issue_ssl
     echo -en "${NC}"
+    ssl_ok=0
     if [[ "${issue_ssl,,}" == "s" ]]; then
-      certbot --nginx -d "${domain}" --non-interactive --agree-tos --register-unsafely-without-email --redirect || \
+      if certbot --nginx -d "${domain}" --non-interactive --agree-tos --register-unsafely-without-email --redirect; then
+        ssl_ok=1
+      else
         echo -e "${Y}AVISO: FALHA NO CERTBOT (VERIFIQUE A PROPAGAÇÃO DNS OU DESATIVE TEMPORARIAMENTE O PROXY CLOUDFLARE).${NC}"
+      fi
+    fi
+
+    # Só tranca o painel em localhost depois que o HTTPS estiver funcionando; caso contrário
+    # o painel ficaria inacessível por HTTP direto e sem SSL pelo Nginx.
+    if [[ "${ssl_ok}" == "1" ]]; then
+      set_env_var "DT_PANEL_BIND" "127.0.0.1"
+      if ufw_active; then
+        ufw delete allow "${DT_PANEL_PORT}/tcp" >/dev/null 2>&1 || true
+      fi
+      echo -e "${G}PAINEL AGORA ESCUTA APENAS EM LOCALHOST (ACESSO SOMENTE VIA HTTPS).${NC}"
+    else
+      echo -e "${Y}AVISO: SEM SSL ATIVO O PAINEL CONTINUA EM HTTP PURO NA PORTA ${W}${DT_PANEL_PORT}${Y}.${NC}"
+      echo -e "${Y}EMITA O CERTIFICADO E RODE ESTA OPÇÃO NOVAMENTE PARA TRANCAR O PAINEL.${NC}"
     fi
   fi
 
   systemctl restart dtunnel-server 2>/dev/null || true
   echo ""
   echo -e "${G}DOMÍNIO ${W}${domain}${G} CONFIGURADO COM SUCESSO!${NC}"
-  echo -e "${C}PAINEL DIRETO : ${W}http://${domain}:${DT_PANEL_PORT}${NC}"
-  [[ "${setup_nginx,,}" == "s" ]] && echo -e "${C}PAINEL NGINX  : ${W}https://${domain}${NC}"
+  if panel_is_private; then
+    echo -e "${C}PAINEL (HTTPS): ${W}https://${domain}${NC}"
+  else
+    echo -e "${C}PAINEL DIRETO : ${W}http://${domain}:${DT_PANEL_PORT}${NC}"
+    [[ "${setup_nginx,,}" == "s" ]] && echo -e "${C}PAINEL NGINX  : ${W}http://${domain}${NC}"
+  fi
   echo -e "${Y}LEMBRETE: GERE UM NOVO APK PARA EMBUTIR O NOVO HOST (${W}${domain}${Y}).${NC}"
   pause
 }
@@ -349,13 +411,17 @@ change_panel_port() {
     nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
   fi
 
-  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  if ufw_active && ! panel_is_private; then
     ufw allow "${new_port}/tcp" >/dev/null 2>&1 || true
   fi
 
   systemctl restart dtunnel-server 2>/dev/null || true
   echo -e "${G}PORTA DO PAINEL ALTERADA PARA ${W}${new_port}${G} COM SUCESSO!${NC}"
-  echo -e "${C}NOVO ACESSO: ${W}http://${DT_PUBLIC_HOST}:${new_port}${NC}"
+  if panel_is_private; then
+    echo -e "${C}ACESSO: ${W}https://${DT_PUBLIC_HOST}${C} (VIA NGINX)${NC}"
+  else
+    echo -e "${C}NOVO ACESSO: ${W}http://${DT_PUBLIC_HOST}:${new_port}${NC}"
+  fi
   pause
 }
 
@@ -393,7 +459,7 @@ change_grpc_port() {
 
   set_env_var "DT_GRPC_PORT" "${new_grpc}"
 
-  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
+  if ufw_active; then
     ufw allow "${new_grpc}/tcp" >/dev/null 2>&1 || true
   fi
 
@@ -412,11 +478,49 @@ show_credentials() {
   box_line "${C}STATUS   : $(get_status_label)"
   box_line "${C}NGINX    : $(get_nginx_label)"
   box_line "${C}HOST     : ${W}${DT_PUBLIC_HOST}"
-  box_line "${C}PAINEL   : ${W}http://${DT_PUBLIC_HOST}:${DT_PANEL_PORT}"
+  box_line "${C}PAINEL   : ${W}$(panel_url)"
   box_line "${C}GRPC     : ${W}${DT_PUBLIC_HOST}:${DT_GRPC_PORT} ${Y}(${W}TLS=${DT_TLS}${Y})"
   box_line "${C}USUÁRIO  : ${W}${DT_PANEL_USER}"
-  box_line "${C}SENHA    : ${W}${DT_PANEL_PASS}"
+  # Se a senha foi trocada no painel, DT_PANEL_PASS do .env está desatualizada e não vale mais.
+  if [[ -f "${DATA_DIR}/.panel_auth.json" ]]; then
+    box_line "${C}SENHA    : ${W}PERSONALIZADA ${Y}(DEFINIDA NO PAINEL)"
+    box_line "${C}ESQUECEU? ${Y}USE A OPÇÃO ${W}11${Y} PARA REDEFINIR."
+  else
+    box_line "${C}SENHA    : ${W}${DT_PANEL_PASS}"
+  fi
   box_bottom
+  pause
+}
+
+reset_panel_password() {
+  clear
+  load_env
+  box_top
+  box_center "${C}REDEFINIR SENHA DO PAINEL"
+  box_bottom
+  echo ""
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    echo -e "${R}O SERVIDOR AINDA NÃO ESTÁ INSTALADO.${NC}"
+    pause
+    return
+  fi
+
+  read -rp "$(echo -e "${Y}GERAR UMA NOVA SENHA ALEATÓRIA E ENCERRAR TODAS AS SESSÕES? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" confirm
+  echo -en "${NC}"
+  if [[ "${confirm,,}" != "s" ]]; then
+    return
+  fi
+
+  local new_pass
+  new_pass="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 16)"
+  rm -f "${DATA_DIR}/.panel_auth.json"
+  set_env_var "DT_PANEL_PASS" "${new_pass}"
+  systemctl restart dtunnel-server 2>/dev/null || true
+
+  echo -e "${G}SENHA REDEFINIDA!${NC}"
+  echo -e "${C}USUÁRIO : ${W}${DT_PANEL_USER}${NC}"
+  echo -e "${C}SENHA   : ${W}${new_pass}${NC}"
+  echo -e "${Y}ALTERE-A NO PAINEL (ALTERAR SENHA) APÓS O PRIMEIRO ACESSO.${NC}"
   pause
 }
 
@@ -447,12 +551,13 @@ uninstall_panel() {
   if [[ "${wipe_data,,}" == "s" ]]; then
     rm -rf "${APP_DIR}"
     rm -f "${ENV_FILE}" "${LOG_FILE}"
-    echo -e "${G}PAINEL E DADOS REMOVIDOS. CHAVES EM /root/secure E CONFIGURAÇÃO DE ASSINATURA PRESERVADAS.${NC}"
+    echo -e "${G}PAINEL E DADOS REMOVIDOS. CHAVES EM ${W}${KEYS_DIR}${G}, ${W}${CA_KEY_DIR}${G} E CONFIGURAÇÃO DE ASSINATURA PRESERVADAS.${NC}"
   else
     rm -rf "${APP_DIR}/src" "${APP_DIR}/public" "${APP_DIR}/protos" "${APP_DIR}/node_modules" "${APP_DIR}/package.json"
     echo -e "${G}SERVIÇO REMOVIDO. DADOS EM ${W}${APP_DIR}/data${G} E CHAVES EM ${W}${KEYS_DIR}${G} MANTIDOS.${NC}"
   fi
 
+  rm -f /etc/logrotate.d/dtunnel-server
   rm -f /usr/local/bin/dtunnel
   rm -rf "${REPO_DIR}"
   pause
@@ -483,6 +588,7 @@ while true; do
   box_opt "08" "VER CREDENCIAIS E ENDPOINTS DE ACESSO"
   box_opt "09" "MONITORAR LOGS EM TEMPO REAL (CTRL+C SAI)"
   box_opt "10" "DESINSTALAR PAINEL COMPLETAMENTE"
+  box_opt "11" "REDEFINIR SENHA DO PAINEL"
   box_subsep
   box_opt "00" "SAIR DO GERENCIADOR"
   box_bottom
@@ -501,6 +607,7 @@ while true; do
     8|08) show_credentials ;;
     9|09) clear; tail -n 50 -f "${LOG_FILE}" || true ;;
     10)   uninstall_panel ;;
+    11)   reset_panel_password ;;
     0|00) clear; exit 0 ;;
     *)    echo -e "${R}OPÇÃO INVÁLIDA! TENTE NOVAMENTE.${NC}"; sleep 1 ;;
   esac

@@ -16,7 +16,18 @@ class ApkBuilder {
   }
 
   _builderDir() {
-    return process.env.DT_APK_BUILDER_DIR || '/root/apk-build/dtunnel-mod';
+    return process.env.DT_APK_BUILDER_DIR || '/var/lib/dtunnel/apk-build/dtunnel-mod';
+  }
+
+  // O build recebe apenas o que precisa. Antes o processo filho herdava todo o ambiente
+  // do servidor (incluindo DT_PANEL_PASS e outros segredos).
+  _childEnv() {
+    const allowed = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'JAVA_HOME', 'JAVA_TOOL_OPTIONS'];
+    const env = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (allowed.includes(key) || key.startsWith('DT_APK_')) env[key] = value;
+    }
+    return env;
   }
 
   _makeScript() {
@@ -89,7 +100,7 @@ class ApkBuilder {
 
     const child = spawn('bash', [this._makeScript(), String(this.publicHost), String(this.grpcPort)], {
       cwd: builderDir,
-      env: { ...process.env },
+      env: this._childEnv(),
     });
 
     const append = (chunk) => {

@@ -15,6 +15,16 @@ curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/DTUNNEL-MOD/main/inst
 Escolha a opção 01. O menu copia os arquivos locais para /opt/dtunnel-repo.
 O install.sh incluído no ZIP também abre o menu local.
 
+O instalador mostra o commit que será executado como root e pede confirmação. Para instalar uma
+versão específica (recomendado: um commit que você revisou), baixe o `install.sh` desse mesmo commit
+e informe a referência:
+
+```bash
+REF=<hash-do-commit>
+curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/DTUNNEL-MOD/$REF/install.sh -o /tmp/dtunnel-install.sh \
+  && DTUNNEL_REF=$REF bash /tmp/dtunnel-install.sh
+```
+
 Após a primeira execução, você pode abrir o gerenciador interativo de qualquer diretório da VPS digitando apenas:
 
 ```bash
@@ -31,7 +41,7 @@ DTUNNEL-Mod/
 ├── menu.sh                      # Gerenciador interativo CLI (instalar, domínio Cloudflare, portas, status, logs)
 ├── install-all.sh               # Instalação completa (Servidor gRPC/Painel + ambiente de build Android APK)
 ├── dtunnel-server/              # Servidor gRPC + Painel Administrativo Web (Node.js)
-│   ├── install.sh               # Instalador do serviço systemd, TLS e chaves ECDSA
+│   ├── install.sh               # Instalador do serviço systemd (usuário `dtunnel`), TLS e chaves ECDSA
 │   ├── package.json
 │   ├── protos/                  # Definições gRPC (ConfigService, AppConfigService, TextService, DeviceService)
 │   ├── public/                  # Interface web do painel (conexões, temas, preview mobile, logs e build APK)
@@ -52,7 +62,8 @@ DTUNNEL-Mod/
 * **`[02]` / `[03]` / `[04]` Controle de Serviço:** iniciar, parar e reiniciar o `dtunnel-server` via `systemd`.
 * **`[05]` Adicionar Domínio / Subdomínio (Cloudflare):** atualiza `DT_PUBLIC_HOST`, regenera o certificado TLS do servidor gRPC com SAN (`DNS:seu-dominio`) mantendo a mesma CA raiz e configura Nginx + SSL Let's Encrypt opcionalmente.
 * **`[06]` / `[07]` Alterar Portas:** troca a porta padrão do Painel Web (`8080`) ou do servidor gRPC (`8443`), atualizando Nginx e UFW automaticamente.
-* **`[08]` / `[09]` / `[10]` Credenciais, Logs e Desinstalação:** exibe URL, usuário e senha, monitora `/var/log/dtunnel-server.log` em tempo real e permite desinstalação limpa.
+* **`[08]` / `[09]` / `[10]` Credenciais, Logs e Desinstalação:** exibe URL e usuário (a senha só aparece se ainda for a inicial), monitora `/var/log/dtunnel-server.log` em tempo real e permite desinstalação limpa.
+* **`[11]` Redefinir senha do painel:** gera uma nova senha aleatória e encerra todas as sessões (use se esqueceu a senha trocada no painel).
 
 ---
 
@@ -60,8 +71,8 @@ DTUNNEL-Mod/
 
 ### Opção 1: Direto pelo Painel Web (na própria VPS)
 1. Na instalação pelo menu (`dtunnel` → opção `01`), responda **`S`** para instalar o ambiente de Build APK.
-2. Envie o APK original para `/root/apk-build/dtunnel-mod/apk/DTunnel_5.0.0.apk`.
-3. Preencha sua keystore (`.jks`), alias e senha em `/etc/dtunnel-apk-build.env`.
+2. Envie o APK original para `/var/lib/dtunnel/apk-build/dtunnel-mod/apk/DTunnel_5.0.0.apk` (`chown dtunnel:dtunnel` no arquivo).
+3. Preencha keystore (`.jks`), alias e **senha obrigatória** (`DT_APK_SIGNING_KEY_PASS`, sem valor padrão) em `/etc/dtunnel-apk-build.env` e reinicie o serviço.
 4. No painel web, acesse **Build APK** e clique em **Gerar APK agora**.
 
 ### Opção 2: Manualmente em um PC Linux / WSL
@@ -77,8 +88,17 @@ O APK final assinado será gerado em `dtunnel-mod/dist/dt_patched_signed.apk`.
 
 ## Segurança e Boas Práticas
 
-* **Nunca envie chaves privadas para o GitHub:** arquivos `.pem`, `.key`, `.jks` e `.env` devem permanecer exclusivamente na VPS (`/root/secure` e `/etc/`).
+* **Serviço sem root:** o `dtunnel-server` roda como o usuário de sistema `dtunnel`, com `NoNewPrivileges`, `ProtectSystem=strict` e `ProtectHome`. Dados em `/opt/dtunnel-server/data`; chaves do serviço e ambiente de build em `/var/lib/dtunnel`. A chave privada da CA fica só em `/root/secure/ca.key` (o serviço não tem acesso).
+* **Painel atrás de HTTPS:** pelo menu `[05]`, após emitir o SSL, o painel passa a escutar apenas em `127.0.0.1` (`DT_PANEL_BIND`) e a porta dele é fechada no UFW. Sem isso o painel usa HTTP puro. O cookie de sessão recebe `Secure` automaticamente quando o acesso é por HTTPS.
+* **Proteção de login:** 5 tentativas erradas bloqueiam o IP por 15 minutos (HTTP 429). Atrás do Cloudflare com proxy laranja o Nginx enxerga o IP da Cloudflare; nesse caso configure `real_ip` no Nginx.
+* **Configurações são públicas no gRPC:** o app não se autentica, então qualquer cliente que alcance `host:porta` baixa todas as conexões, **incluindo usuário/senha/UUID preenchidos**. Use credenciais que possam ser públicas (ex.: contas de teste limitadas). O servidor limita a `DT_GRPC_RATE_LIMIT` requisições/min por IP (padrão 300; `0` desativa) para dificultar varredura em massa.
+* **Senha da keystore:** só por ambiente (`env:`), nunca na linha de comando, e sem senha padrão embutida. O build recebe um ambiente mínimo (sem `DT_PANEL_PASS`).
+* **Nunca envie chaves privadas para o GitHub:** arquivos `.pem`, `.key`, `.jks` e `.env` devem permanecer exclusivamente na VPS (`/var/lib/dtunnel/secure`, `/root/secure` e `/etc/`).
 * **Altere a senha inicial do painel:** use o botão **Alterar senha** no rodapé do menu lateral do painel web logo após o primeiro acesso.
+* **Logs:** `/var/log/dtunnel-server.log` é rotacionado semanalmente (ou a cada 10 MB) pelo logrotate.
+
+### Atualizando uma instalação antiga
+Rode a opção `[01]` do menu (ou `dtunnel-server/install.sh`). O instalador cria o usuário `dtunnel`, move `server.key`, a chave de assinatura das respostas e a keystore de `/root/secure` e o ambiente de build de `/root/apk-build` para `/var/lib/dtunnel`, e ajusta `/etc/dtunnel-*.env`. Se sua keystore antiga usava a senha padrão `dtunnel2026`, informe-a em `DT_APK_SIGNING_KEY_PASS` (ou troque-a com `keytool -storepasswd`).
 
 O build reconhece chamadas gRPC forAddress(String, int) cujo host DTunnel e
 porta estão em instruções literais consecutivas. Formatos diferentes exigem
