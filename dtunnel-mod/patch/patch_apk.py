@@ -173,6 +173,28 @@ def patch_smali_endpoints(decompiled: Path, host: str, port: int, reply_key_data
     return matches, False
 
 
+def normalize_resource_items(decompiled: Path) -> int:
+    """Normalize anim/layout declarations emitted in values XML by Apktool 2.5."""
+    changed = 0
+    res = decompiled / "res"
+    for filename, resource_type in (("anims.xml", "anim"), ("layouts.xml", "layout")):
+        for path in res.glob(f"values*/{filename}"):
+            doc = minidom.parse(str(path))
+            root = doc.documentElement
+            if root.tagName != "resources":
+                continue
+            items = [node for node in root.childNodes
+                     if node.nodeType == node.ELEMENT_NODE and node.tagName == resource_type
+                     and node.hasAttribute("name") and not node.hasAttribute("type")]
+            if items:
+                for node in items:
+                    doc.renameNode(node, None, "item")
+                    node.setAttribute("type", resource_type)
+                path.write_bytes(doc.toxml(encoding="utf-8"))
+                changed += len(items)
+    return changed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Aplica patch de endpoint e certificados no DTunnel APK")
     parser.add_argument("--decompiled", required=True, type=Path)
@@ -186,6 +208,9 @@ def main() -> None:
     count, scoped_ca = patch_smali_endpoints(args.decompiled, args.host, args.port, reply_data)
     patch_network_security(args.decompiled, args.ca, scoped_ca)
     patch_assets(args.decompiled, args.host, args.port, args.ca, args.reply_key)
+    resource_count = normalize_resource_items(args.decompiled)
+    if resource_count:
+        print(f"[patch_apk] Recursos anim/layout normalizados: {resource_count}")
     print(f"[patch_apk] Concluído. Chamadas gRPC configuradas: {count}")
 
 
