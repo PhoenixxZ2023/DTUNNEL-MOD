@@ -74,7 +74,16 @@ python3 "${SCRIPT_DIR}/patch/patch_apk.py" \
   --reply-key "${CERTS_DIR}/server_reply_key.json"
 
 echo "==> Recompilando APK..."
-apktool b "${WORK_DIR}/decompiled" -o "${WORK_DIR}/dt_unaligned.apk"
+apktool_version="$(apktool --version)"
+resource_args=()
+if [[ "$apktool_version" =~ ^2\.[0-8]\. ]]; then
+  resource_args+=(--use-aapt2)
+  if aapt2_path="$(command -v aapt2)"; then
+    resource_args+=(-a "$aapt2_path")
+  fi
+fi
+echo "==> Empacotando recursos com AAPT2 (Apktool ${apktool_version})..."
+apktool b "${resource_args[@]}" "${WORK_DIR}/decompiled" -o "${WORK_DIR}/dt_unaligned.apk"
 
 echo "==> Alinhando e assinando APK..."
 zipalign -f -p 4 "${WORK_DIR}/dt_unaligned.apk" "${OUT_ALIGNED}"
