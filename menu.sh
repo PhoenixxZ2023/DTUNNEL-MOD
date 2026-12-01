@@ -170,6 +170,8 @@ panel_is_private() {
 panel_url() {
   if panel_is_private; then
     echo "https://${DT_PUBLIC_HOST}"
+  elif grep -Eq '^[[:space:]]*listen[[:space:]]+81;' "${NGINX_SITE}" 2>/dev/null && systemctl is-active --quiet nginx; then
+    echo "http://${DT_PUBLIC_HOST}:81"
   else
     echo "http://${DT_PUBLIC_HOST}:${DT_PANEL_PORT}"
   fi
@@ -300,7 +302,7 @@ configure_domain() {
     chmod 644 "${CERTS_DIR}/server.pem"
   fi
 
-  read -rp "$(echo -e "${C}ATIVAR PROXY REVERSO NGINX ${Y}(${W}PORTAS 80/443${Y})${C} PARA O PAINEL? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" setup_nginx
+  read -rp "$(echo -e "${C}ATIVAR PROXY REVERSO NGINX ${Y}(${W}HTTP 81 / HTTPS 443${Y})${C} PARA O PAINEL? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" setup_nginx
   echo -en "${NC}"
 
   if [[ "${setup_nginx,,}" == "s" ]]; then
@@ -311,7 +313,7 @@ configure_domain() {
 
     cat > "${NGINX_SITE}" <<EOF
 server {
-    listen 80;
+    listen 81;
     server_name ${domain};
 
     client_max_body_size 25M;
@@ -331,10 +333,11 @@ EOF
     nginx -t && systemctl reload-or-restart nginx
 
     if ufw_active; then
-      ufw allow 'Nginx Full' >/dev/null 2>&1 || true
+      ufw allow 81/tcp >/dev/null 2>&1 || true
+      ufw allow 443/tcp >/dev/null 2>&1 || true
     fi
 
-    read -rp "$(echo -e "${C}EMITIR CERTIFICADO SSL LET'S ENCRYPT AGORA? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" issue_ssl
+    read -rp "$(echo -e "${C}EMITIR CERTIFICADO SSL LET'S ENCRYPT AGORA? (HTTP-01 REQUER A PORTA 80 DISPONÍVEL) ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" issue_ssl
     echo -en "${NC}"
     ssl_ok=0
     if [[ "${issue_ssl,,}" == "s" ]]; then
@@ -366,7 +369,7 @@ EOF
     echo -e "${C}PAINEL (HTTPS): ${W}https://${domain}${NC}"
   else
     echo -e "${C}PAINEL DIRETO : ${W}http://${domain}:${DT_PANEL_PORT}${NC}"
-    [[ "${setup_nginx,,}" == "s" ]] && echo -e "${C}PAINEL NGINX  : ${W}http://${domain}${NC}"
+    [[ "${setup_nginx,,}" == "s" ]] && echo -e "${C}PAINEL NGINX  : ${W}http://${domain}:81${NC}"
   fi
   echo -e "${Y}LEMBRETE: GERE UM NOVO APK PARA EMBUTIR O NOVO HOST (${W}${domain}${Y}).${NC}"
   pause
