@@ -328,7 +328,7 @@ server {
 EOF
     ln -sf "${NGINX_SITE}" /etc/nginx/sites-enabled/dtunnel-panel
     rm -f /etc/nginx/sites-enabled/default
-    nginx -t && systemctl reload nginx
+    nginx -t && systemctl reload-or-restart nginx
 
     if ufw_active; then
       ufw allow 'Nginx Full' >/dev/null 2>&1 || true
