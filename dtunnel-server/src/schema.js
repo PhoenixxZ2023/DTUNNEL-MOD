@@ -23,9 +23,10 @@ const TLS_FIELDS = [
 ];
 
 const AUTH_FIELDS = [
-  { k: 'username', paths: ['auth.username', 'username'], l: 'Usuário (opcional)', t: 'text' },
-  { k: 'password', paths: ['auth.password', 'password'], l: 'Senha (opcional)', t: 'password' },
-  { k: 'uuid', paths: ['auth.v2ray_uuid', 'uuid'], l: 'UUID V2Ray (opcional)', t: 'text' },
+  // Atenção: o gRPC entrega as conexões a qualquer cliente que alcance o servidor (o app não se autentica).
+  { k: 'username', paths: ['auth.username', 'username'], l: 'Usuário (opcional · público no gRPC)', t: 'text' },
+  { k: 'password', paths: ['auth.password', 'password'], l: 'Senha (opcional · público no gRPC)', t: 'password' },
+  { k: 'uuid', paths: ['auth.v2ray_uuid', 'uuid'], l: 'UUID V2Ray (opcional · público no gRPC)', t: 'text' },
 ];
 
 const EXTRA_FIELDS = [

@@ -21,21 +21,40 @@ fi
 
 REPO_URL="https://github.com/PhoenixxZ2023/DTUNNEL-Mod.git"
 REPO_DIR="/opt/dtunnel-repo"
+# Versão a instalar: branch, tag ou hash de commit. Para máxima segurança, fixe um commit
+# que você revisou:  DTUNNEL_REF=<hash> bash dtunnel-install.sh
+REPO_REF="${DTUNNEL_REF:-main}"
 
 echo -e "${C}==> PREPARANDO AMBIENTE DTUNNEL-MOD...${NC}"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq git curl ca-certificates
 
-if [[ -d "${REPO_DIR}/.git" ]]; then
-  echo -e "${C}==> ATUALIZANDO REPOSITÓRIO EM ${W}${REPO_DIR}${C}...${NC}"
-  git -C "${REPO_DIR}" fetch --all -q
-  git -C "${REPO_DIR}" reset --hard origin/main -q
-else
+echo -e "${C}==> BAIXANDO ${W}${REPO_REF}${C} DE ${W}${REPO_URL}${C}...${NC}"
+if [[ ! -d "${REPO_DIR}/.git" ]]; then
   rm -rf "${REPO_DIR}"
-  echo -e "${C}==> CLONANDO REPOSITÓRIO ${W}${REPO_URL}${C}...${NC}"
-  git clone -q "${REPO_URL}" "${REPO_DIR}"
+  git init -q "${REPO_DIR}"
+  git -C "${REPO_DIR}" remote add origin "${REPO_URL}"
 fi
+git -C "${REPO_DIR}" remote set-url origin "${REPO_URL}"
+git -C "${REPO_DIR}" fetch -q origin "${REPO_REF}"
+
+# Mostra exatamente o que será executado como root e pede confirmação.
+echo -e "${C}COMMIT A INSTALAR:${NC}"
+git -C "${REPO_DIR}" log -1 --format='  %H%n  AUTOR : %an <%ae>%n  DATA  : %ad%n  TÍTULO: %s' FETCH_HEAD
+if [[ "${DTUNNEL_ASSUME_YES:-0}" != "1" ]]; then
+  if [[ ! -r /dev/tty ]]; then
+    echo -e "${R}SEM TERMINAL PARA CONFIRMAR. REEXECUTE COM DTUNNEL_ASSUME_YES=1 SE CONFIA NESTE COMMIT.${NC}" >&2
+    exit 1
+  fi
+  read -rp "$(echo -e "${Y}INSTALAR ESTE COMMIT COMO ROOT? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" confirm </dev/tty
+  echo -en "${NC}"
+  if [[ "${confirm,,}" != "s" ]]; then
+    echo -e "${R}INSTALAÇÃO CANCELADA.${NC}"
+    exit 1
+  fi
+fi
+git -C "${REPO_DIR}" checkout -q -f --detach FETCH_HEAD
 
 chmod +x "${REPO_DIR}/menu.sh"
 [[ -f "${REPO_DIR}/install-all.sh" ]] && chmod +x "${REPO_DIR}/install-all.sh"

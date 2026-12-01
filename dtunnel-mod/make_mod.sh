@@ -2,8 +2,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f /etc/dtunnel-apk-build.env ]]; then
+# Quando chamado pelo painel (usuário "dtunnel"), as variáveis DT_APK_* já vêm no ambiente.
+# O arquivo só é lido se o usuário atual tiver permissão (root ou grupo dtunnel).
+if [[ -r /etc/dtunnel-apk-build.env ]]; then
   set -a
+  # shellcheck disable=SC1091
   source /etc/dtunnel-apk-build.env
   set +a
 fi
@@ -17,9 +20,12 @@ DIST_DIR="${SCRIPT_DIR}/dist"
 OUT_ALIGNED="${WORK_DIR}/dt_patched_aligned.apk"
 OUT_SIGNED="${DIST_DIR}/dt_patched_signed.apk"
 
-KEYSTORE="${DT_APK_SIGNING_KEY:-/root/secure/dtunnel-signing.jks}"
+KEYSTORE="${DT_APK_SIGNING_KEY:-/var/lib/dtunnel/secure/dtunnel-signing.jks}"
 KEY_ALIAS="${DT_APK_SIGNING_KEY_ALIAS:-dt}"
 KEY_PASS="${DT_APK_SIGNING_KEY_PASS:-}"
+# A senha é repassada às ferramentas por variável de ambiente (env:), nunca na linha de
+# comando, para não aparecer em `ps` / /proc/<pid>/cmdline.
+export DT_APK_SIGNING_KEY_PASS="${KEY_PASS}"
 
 if [[ -z "${HOST}" ]]; then
   echo "Uso: $0 <IP_OU_DOMINIO> [PORTA_GRPC]" >&2
@@ -52,11 +58,14 @@ if [[ ! -f "${KEYSTORE}" ]]; then
   fi
   keytool -genkeypair -v -keystore "${KEYSTORE}" -alias "${KEY_ALIAS}" \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass "${KEY_PASS}" -keypass "${KEY_PASS}" \
+    -storepass:env DT_APK_SIGNING_KEY_PASS -keypass:env DT_APK_SIGNING_KEY_PASS \
     -dname "CN=DTunnel Mod, OU=Mobile, O=DTunnel, L=BR, ST=SP, C=BR"
+  chmod 600 "${KEYSTORE}"
 elif [[ -z "${KEY_PASS}" ]]; then
-  # Compatibilidade com keystores geradas pelas versões anteriores.
-  KEY_PASS="dtunnel2026"
+  # Não existe mais senha padrão embutida no script. Keystores criadas por versões antigas
+  # usavam "dtunnel2026": informe-a (ou troque-a com keytool -storepasswd) em DT_APK_SIGNING_KEY_PASS.
+  echo "Erro: defina DT_APK_SIGNING_KEY_PASS em /etc/dtunnel-apk-build.env para usar a keystore ${KEYSTORE}." >&2
+  exit 1
 fi
 
 rm -rf "${WORK_DIR}"
@@ -90,8 +99,8 @@ zipalign -f -p 4 "${WORK_DIR}/dt_unaligned.apk" "${OUT_ALIGNED}"
 apksigner sign \
   --ks "${KEYSTORE}" \
   --ks-key-alias "${KEY_ALIAS}" \
-  --ks-pass "pass:${KEY_PASS}" \
-  --key-pass "pass:${KEY_PASS}" \
+  --ks-pass env:DT_APK_SIGNING_KEY_PASS \
+  --key-pass env:DT_APK_SIGNING_KEY_PASS \
   --out "${OUT_SIGNED}" \
   "${OUT_ALIGNED}"
 
