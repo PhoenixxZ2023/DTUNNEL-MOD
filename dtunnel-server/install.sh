@@ -83,7 +83,13 @@ cp -r "${SCRIPT_DIR}/public" "${APP_DIR}/"
 cp -r "${SCRIPT_DIR}/protos" "${APP_DIR}/"
 cp -r "${SCRIPT_DIR}/templates" "${APP_DIR}/"
 cp "${SCRIPT_DIR}/package.json" "${APP_DIR}/"
-[[ -f "${SCRIPT_DIR}/package-lock.json" ]] && cp "${SCRIPT_DIR}/package-lock.json" "${APP_DIR}/"
+# Só vale o lockfile que vem do repositório. Um package-lock.json que sobrou em ${APP_DIR}
+# (gerado por um `npm install` de instalação anterior) fica fora de sincronia e quebra o `npm ci`.
+if [[ -f "${SCRIPT_DIR}/package-lock.json" ]]; then
+  cp "${SCRIPT_DIR}/package-lock.json" "${APP_DIR}/"
+else
+  rm -f "${APP_DIR}/package-lock.json"
+fi
 
 for f in configs.json categories.json cdns.json app_configs.json texts.json; do
   if [[ ! -f "${DATA_DIR}/${f}" ]]; then
@@ -94,7 +100,11 @@ done
 echo "==> Instalando pacotes Node.js..."
 cd "${APP_DIR}"
 if [[ -f package-lock.json ]]; then
-  npm ci --omit=dev --no-audit --no-fund
+  if ! npm ci --omit=dev --no-audit --no-fund; then
+    echo "AVISO: package-lock.json fora de sincronia com o package.json; usando npm install." >&2
+    rm -f package-lock.json
+    npm install --omit=dev --no-audit --no-fund
+  fi
 else
   npm install --omit=dev --no-audit --no-fund
 fi
