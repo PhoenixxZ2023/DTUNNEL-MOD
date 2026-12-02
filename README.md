@@ -123,3 +123,19 @@ keystore da VPS. O cliente exige gRPC com TLS e consulta o método assinado
 `dtunnel-server/src/server.js` e `dtunnel-server/protos/config.proto` desta
 versão junto com `dtunnel-mod/make_mod.sh`. A simples troca do APK na VPS
 com o compilador anterior não habilita essa integração.
+
+### Atualizar uma VPS já instalada
+
+No gerenciador, use **13 — Atualizar gerenciador, painel e compilador**.
+A atualização usa a branch `main`. O comando abaixo oferece o mesmo fluxo
+quando o menu instalado é anterior à opção 13. Execute como root.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/DTUNNEL-MOD/main/atualizar.sh -o /tmp/dtunnel-atualizar.sh && bash /tmp/dtunnel-atualizar.sh
+```
+
+O serviço ativo faz uma breve pausa durante a troca. A atualização preserva
+dados, certificados, configurações da VPS e bases APK. Ao concluir, informa o
+commit e o diretório do backup. Em caso de falha na troca ou na inicialização,
+tenta restaurar a versão anterior. Para testar uma branch, defina
+`DTUNNEL_REF` ao executar o atualizador.
