@@ -35,6 +35,7 @@ message HashReply {
 
 service ConfigService {
   rpc GetConfig(Empty) returns (ConfigReply);
+  rpc GetMobileBundle(Empty) returns (ConfigReply);
   rpc getCategories(Empty) returns (CategoriesReply);
   rpc getEndpoints(Empty) returns (EndpointsReply);
   rpc getHash(Empty) returns (HashReply);

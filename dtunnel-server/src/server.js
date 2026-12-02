@@ -193,6 +193,21 @@ function startGrpc() {
   server.addService = (def, handlers) => rawAddService(def, guardService(handlers));
 
   server.addService(configProto.com.app.config.ConfigService.service, {
+    GetMobileBundle(call, callback) {
+      try {
+        const data = JSON.stringify({
+          profiles: readJsonArray('configs').filter(c => (c.status || 'ACTIVE') === 'ACTIVE').map(normalizeConfigForApp),
+          theme: themeStore.getActiveConfigs(),
+          categories: readJsonArray('categories').filter(c => (c.status || 'ACTIVE') === 'ACTIVE'),
+          endpoints: readJsonArray('cdns'),
+          texts: readJsonArray('texts')
+        });
+        attachSignature(call, data);
+        callback(null, { data });
+      } catch (err) {
+        callback({ code: grpc.status.INTERNAL, message: err.message });
+      }
+    },
     GetConfig(call, callback) {
       try {
         const list = readJsonArray('configs')
@@ -239,7 +254,7 @@ function startGrpc() {
       try {
         const combined = JSON.stringify({
           configs: readJsonArray('configs'),
-          categories: readJsonArray('categories'),
+          categories: readJsonArray('categories').filter(c => (c.status || 'ACTIVE') === 'ACTIVE'),
           cdns: readJsonArray('cdns'),
         });
         const hash = sha256Hex(combined);

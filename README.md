@@ -105,3 +105,21 @@ porta estão em instruções literais consecutivas. Formatos diferentes exigem
 análise do APK base. O build para quando esse padrão não aparece. Para validar
 no celular, publique um perfil de teste com um nome único, atualize as
 configurações no app e confirme que esse nome aparece.
+
+### Base DTunnel 5.0.2 centralizado
+
+O botão **Gerar APK** e o script `dtunnel-mod/make_mod.sh` aceitam a base Android
+5.0.2 centralizada com SHA-256
+`c1316d5125ad6edec821d3434504eb1555d04dddb50a031fa8da264f7ef8ee72`.
+Envie essa base por SFTP para a pasta de APKs do compilador como
+`DTunnel-5.0.2-centralizado.apk`. Em `/etc/dtunnel-apk-build.env`, ajuste
+`DT_APK_ORIG` para o caminho absoluto desse arquivo e reinicie o serviço
+`dtunnel-server`. Guarde o caminho anterior para voltar à base 5.0.0.
+
+O compilador identifica essa edição pelo conteúdo, acrescenta o host, a porta
+gRPC, a CA pública e a chave pública de resposta, e assina a saída com a
+keystore da VPS. O cliente exige gRPC com TLS e consulta o método assinado
+`GetMobileBundle`. Para atualizar uma instalação anterior, implante também
+`dtunnel-server/src/server.js` e `dtunnel-server/protos/config.proto` desta
+versão junto com `dtunnel-mod/make_mod.sh`. A simples troca do APK na VPS
+com o compilador anterior não habilita essa integração.
