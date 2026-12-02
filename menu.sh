@@ -146,6 +146,8 @@ get_status_label() {
   fi
 }
 
+NGINX_HTTPS_SITE="/etc/nginx/sites-available/dtunnel-panel-https"
+
 get_nginx_label() {
   if [[ -f "${NGINX_SITE}" ]] && systemctl is-active --quiet nginx 2>/dev/null; then
     echo -e "${G}ATIVO${NC}"
@@ -168,7 +170,9 @@ panel_is_private() {
 }
 
 panel_url() {
-  if panel_is_private; then
+  if [[ -f /etc/nginx/sites-enabled/dtunnel-panel-https ]]; then
+    awk '/^[[:space:]]*server_name / { sub(/;$/, "", $2); print "https://" $2; exit }' "$NGINX_HTTPS_SITE"
+  elif panel_is_private; then
     echo "https://${DT_PUBLIC_HOST}"
   elif grep -Eq '^[[:space:]]*listen[[:space:]]+81;' "${NGINX_SITE}" 2>/dev/null && systemctl is-active --quiet nginx; then
     echo "http://${DT_PUBLIC_HOST}:81"
@@ -258,6 +262,84 @@ service_action() {
   echo -e "${C}STATUS ATUAL: $(get_status_label)"
   pause
 }
+
+configure_panel_https() (
+  load_env
+  local domain consent token credentials cert_dir candidate backup enabled
+  read -rp "Domínio HTTPS do painel (ex.: painel.exemplo.com): " domain
+  domain=${domain,,}
+  if [[ ! "$domain" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ || ${#domain} -gt 253 ]]; then
+    echo "Domínio inválido."
+    return 1
+  fi
+  echo "O Certbot vai gerar a chave e emitir um certificado Let's Encrypt via DNS da Cloudflare."
+  read -rp "Aceita os termos do Let's Encrypt e deseja ativar HTTPS na porta 443? [s/N] " consent
+  [[ "${consent,,}" == s ]] || return 0
+
+  apt-get update -qq || return 1
+  apt-get install -y nginx certbot python3-certbot-dns-cloudflare || return 1
+  credentials="/etc/letsencrypt/dtunnel-dns-${domain}.ini"
+  if [[ ! -s "$credentials" ]]; then
+    read -rsp "Token Cloudflare com permissão DNS Edit para a zona: " token
+    echo
+    [[ -n "$token" ]] || { echo "Token vazio."; return 1; }
+    (umask 077; printf 'dns_cloudflare_api_token = %s\n' "$token" > "$credentials") || return 1
+    unset token
+  fi
+  chmod 600 "$credentials" || return 1
+  certbot certonly --dns-cloudflare --dns-cloudflare-credentials "$credentials" \
+    --cert-name "dtunnel-panel-${domain}" -d "$domain" --non-interactive --agree-tos \
+    --register-unsafely-without-email --keep-until-expiring \
+    --deploy-hook 'if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi' || {
+    echo "Emissão falhou. Confira a zona e o token em $credentials antes de tentar novamente."
+    return 1
+  }
+
+  cert_dir="/etc/letsencrypt/live/dtunnel-panel-${domain}"
+  enabled="/etc/nginx/sites-enabled/dtunnel-panel-https"
+  candidate=$(mktemp) || return 1
+  backup=$(mktemp) || { rm -f "$candidate"; return 1; }
+  trap 'rm -f "$candidate" "$backup"' EXIT
+  local had_site=0 had_link=0
+  if [[ -f "$NGINX_HTTPS_SITE" ]]; then
+    cp -p "$NGINX_HTTPS_SITE" "$backup" || return 1
+    had_site=1
+  fi
+  [[ ! -L "$enabled" ]] || had_link=1
+  cat > "$candidate" <<EOF
+server {
+    listen 443 ssl;
+    server_name ${domain};
+    ssl_certificate ${cert_dir}/fullchain.pem;
+    ssl_certificate_key ${cert_dir}/privkey.pem;
+    client_max_body_size 25M;
+
+    location / {
+        proxy_pass http://127.0.0.1:${DT_PANEL_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+}
+EOF
+  install -m 644 "$candidate" "$NGINX_HTTPS_SITE" || return 1
+  if ln -sfn "$NGINX_HTTPS_SITE" "$enabled" && nginx -t && systemctl reload-or-restart nginx &&
+     curl --noproxy '*' -fsS -o /dev/null --connect-timeout 5 --max-time 10 \
+       --resolve "${domain}:443:127.0.0.1" "https://${domain}/"; then
+    if ufw_active; then ufw allow 443/tcp || return 1; fi
+    systemctl enable --now certbot.timer || return 1
+    echo "HTTPS do painel ativo: https://${domain}"
+    echo "Na Cloudflare, aponte o registro do painel para a VPS e use Full (strict)."
+  else
+    if (( had_site )); then cp -p "$backup" "$NGINX_HTTPS_SITE"; else rm -f "$NGINX_HTTPS_SITE"; fi
+    if (( ! had_link )); then rm -f "$enabled"; fi
+    nginx -t && systemctl reload-or-restart nginx
+    echo "Falha ao ativar HTTPS. Configuração anterior restaurada."
+    return 1
+  fi
+)
 
 configure_domain() {
   clear
@@ -409,9 +491,13 @@ change_panel_port() {
 
   set_env_var "DT_PANEL_PORT" "${new_port}"
 
-  if [[ -f "${NGINX_SITE}" ]]; then
-    sed -i "s|proxy_pass http://127.0.0.1:[0-9]\+;|proxy_pass http://127.0.0.1:${new_port};|g" "${NGINX_SITE}"
-    nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
+  local site
+  for site in "$NGINX_SITE" "$NGINX_HTTPS_SITE"; do
+    [[ -f "$site" ]] || continue
+    sed -i "s|proxy_pass http://127.0.0.1:[0-9]\+;|proxy_pass http://127.0.0.1:${new_port};|g" "$site"
+  done
+  if [[ -f "$NGINX_SITE" || -f "$NGINX_HTTPS_SITE" ]]; then
+    nginx -t && systemctl reload nginx
   fi
 
   if ufw_active && ! panel_is_private; then
@@ -548,7 +634,7 @@ uninstall_panel() {
   rm -f /etc/systemd/system/dtunnel-server.service
   systemctl daemon-reload
 
-  rm -f "${NGINX_SITE}" /etc/nginx/sites-enabled/dtunnel-panel
+  rm -f "${NGINX_SITE}" /etc/nginx/sites-enabled/dtunnel-panel "$NGINX_HTTPS_SITE" /etc/nginx/sites-enabled/dtunnel-panel-https
   systemctl reload nginx 2>/dev/null || true
 
   if [[ "${wipe_data,,}" == "s" ]]; then
@@ -592,6 +678,7 @@ while true; do
   box_opt "09" "MONITORAR LOGS EM TEMPO REAL (CTRL+C SAI)"
   box_opt "10" "DESINSTALAR PAINEL COMPLETAMENTE"
   box_opt "11" "REDEFINIR SENHA DO PAINEL"
+  box_opt "12" "ATIVAR DOMÍNIO HTTPS DO PAINEL (CLOUDFLARE)"
   box_subsep
   box_opt "00" "SAIR DO GERENCIADOR"
   box_bottom
@@ -611,6 +698,7 @@ while true; do
     9|09) clear; tail -n 50 -f "${LOG_FILE}" || true ;;
     10)   uninstall_panel ;;
     11)   reset_panel_password ;;
+    12)   configure_panel_https || echo "Verifique a mensagem acima."; pause ;;
     0|00) clear; exit 0 ;;
     *)    echo -e "${R}OPÇÃO INVÁLIDA! TENTE NOVAMENTE.${NC}"; sleep 1 ;;
   esac
