@@ -272,30 +272,70 @@ configure_panel_https() (
     echo "Domínio inválido."
     return 1
   fi
-  echo "O Certbot vai gerar a chave e emitir um certificado Let's Encrypt via DNS da Cloudflare."
-  read -rp "Aceita os termos do Let's Encrypt e deseja ativar HTTPS na porta 443? [s/N] " consent
+  local mode cert_name listener
+  local -a auth_args=() verify_args=()
+  echo "1) Let's Encrypt via HTTP (sem token). A porta 80 pública deve encaminhar o desafio ao Nginx."
+  echo "2) Autoassinado local. Exige confiança explícita no certificado; incompatível com o Full (strict) padrão."
+  echo "3) Let's Encrypt via DNS da Cloudflare (com token)."
+  read -rp "Tipo de certificado [1/2/3, 0 para voltar]: " mode
+  case "$mode" in
+    0|"") return 0 ;;
+    1|3) read -rp "Aceita os termos do Let's Encrypt e deseja ativar HTTPS na porta 443? [s/N] " consent ;;
+    2) read -rp "Deseja gerar o certificado autoassinado e ativar HTTPS na porta 443? [s/N] " consent ;;
+    *) echo "Opção inválida."; return 1 ;;
+  esac
   [[ "${consent,,}" == s ]] || return 0
 
-  apt-get update -qq || return 1
-  apt-get install -y nginx certbot python3-certbot-dns-cloudflare || return 1
-  credentials="/etc/letsencrypt/dtunnel-dns-${domain}.ini"
-  if [[ ! -s "$credentials" ]]; then
-    read -rsp "Token Cloudflare com permissão DNS Edit para a zona: " token
-    echo
-    [[ -n "$token" ]] || { echo "Token vazio."; return 1; }
-    (umask 077; printf 'dns_cloudflare_api_token = %s\n' "$token" > "$credentials") || return 1
-    unset token
+  if [[ "$mode" == 1 ]]; then
+    listener=$(ss -H -ltnp 'sport = :80') || return 1
+    if [[ -n "$listener" ]] && grep -qv '"nginx"' <<< "$listener"; then
+      echo "Outro serviço ocupa a porta 80. Use DNS ou disponibilize a porta ao Nginx."
+      return 1
+    fi
   fi
-  chmod 600 "$credentials" || return 1
-  certbot certonly --dns-cloudflare --dns-cloudflare-credentials "$credentials" \
-    --cert-name "dtunnel-panel-${domain}" -d "$domain" --non-interactive --agree-tos \
-    --register-unsafely-without-email --keep-until-expiring \
-    --deploy-hook 'if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi' || {
-    echo "Emissão falhou. Confira a zona e o token em $credentials antes de tentar novamente."
-    return 1
-  }
-
-  cert_dir="/etc/letsencrypt/live/dtunnel-panel-${domain}"
+  apt-get update -qq || return 1
+  case "$mode" in
+    1)
+      apt-get install -y nginx certbot python3-certbot-nginx || return 1
+      auth_args=(--authenticator nginx)
+      cert_name="dtunnel-panel-http-${domain}"
+      if ufw_active; then ufw allow 80/tcp || return 1; fi
+      ;;
+    2)
+      apt-get install -y nginx openssl || return 1
+      local private_dir="/etc/nginx/ssl/dtunnel-panel"
+      install -d -m 700 "$private_dir" || return 1
+      cert_dir=$(mktemp -d "${private_dir}/${domain}.XXXXXX") || return 1
+      (umask 077; openssl req -x509 -nodes -newkey rsa:2048 -sha256 -days 365 \
+        -subj "/CN=${domain}" -addext "subjectAltName=DNS:${domain}" \
+        -keyout "$cert_dir/privkey.pem" -out "$cert_dir/fullchain.pem") || return 1
+      verify_args=(--cacert "$cert_dir/fullchain.pem")
+      ;;
+    3)
+      apt-get install -y nginx certbot python3-certbot-dns-cloudflare || return 1
+      credentials="/etc/letsencrypt/dtunnel-dns-${domain}.ini"
+      if [[ ! -s "$credentials" ]]; then
+        read -rsp "Token Cloudflare com permissão DNS Edit para a zona: " token
+        echo
+        [[ -n "$token" ]] || { echo "Token vazio."; return 1; }
+        (umask 077; printf 'dns_cloudflare_api_token = %s\n' "$token" > "$credentials") || return 1
+        unset token
+      fi
+      chmod 600 "$credentials" || return 1
+      auth_args=(--dns-cloudflare --dns-cloudflare-credentials "$credentials")
+      cert_name="dtunnel-panel-${domain}"
+      ;;
+  esac
+  if [[ "$mode" != 2 ]]; then
+    certbot certonly "${auth_args[@]}" \
+      --cert-name "$cert_name" -d "$domain" --non-interactive --agree-tos \
+      --register-unsafely-without-email --keep-until-expiring \
+      --deploy-hook 'if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi' || {
+      echo "Falha na emissão. Confira a mensagem do Certbot antes de tentar novamente."
+      return 1
+    }
+    cert_dir="/etc/letsencrypt/live/$cert_name"
+  fi
   enabled="/etc/nginx/sites-enabled/dtunnel-panel-https"
   candidate=$(mktemp) || return 1
   backup=$(mktemp) || { rm -f "$candidate"; return 1; }
@@ -326,12 +366,16 @@ server {
 EOF
   install -m 644 "$candidate" "$NGINX_HTTPS_SITE" || return 1
   if ln -sfn "$NGINX_HTTPS_SITE" "$enabled" && nginx -t && systemctl reload-or-restart nginx &&
-     curl --noproxy '*' -fsS -o /dev/null --connect-timeout 5 --max-time 10 \
+     curl "${verify_args[@]}" --noproxy '*' -fsS -o /dev/null --connect-timeout 5 --max-time 10 \
        --resolve "${domain}:443:127.0.0.1" "https://${domain}/"; then
     if ufw_active; then ufw allow 443/tcp || return 1; fi
-    systemctl enable --now certbot.timer || return 1
     echo "HTTPS do painel ativo: https://${domain}"
-    echo "Na Cloudflare, aponte o registro do painel para a VPS e use Full (strict)."
+    if [[ "$mode" == 2 ]]; then
+      echo "Certificado local válido por 365 dias: $cert_dir/fullchain.pem"
+    else
+      systemctl enable --now certbot.timer || return 1
+      echo "Na Cloudflare, aponte o registro do painel para a VPS e use Full (strict)."
+    fi
   else
     if (( had_site )); then cp -p "$backup" "$NGINX_HTTPS_SITE"; else rm -f "$NGINX_HTTPS_SITE"; fi
     if (( ! had_link )); then rm -f "$enabled"; fi
@@ -678,7 +722,7 @@ while true; do
   box_opt "09" "MONITORAR LOGS EM TEMPO REAL (CTRL+C SAI)"
   box_opt "10" "DESINSTALAR PAINEL COMPLETAMENTE"
   box_opt "11" "REDEFINIR SENHA DO PAINEL"
-  box_opt "12" "ATIVAR DOMÍNIO HTTPS DO PAINEL (CLOUDFLARE)"
+  box_opt "12" "ATIVAR HTTPS DO PAINEL (LET'S ENCRYPT / AUTOASSINADO)"
   box_subsep
   box_opt "00" "SAIR DO GERENCIADOR"
   box_bottom
