@@ -149,7 +149,7 @@ get_status_label() {
 NGINX_HTTPS_SITE="/etc/nginx/sites-available/dtunnel-panel-https"
 
 get_nginx_label() {
-  if [[ -f "${NGINX_SITE}" ]] && systemctl is-active --quiet nginx 2>/dev/null; then
+  if [[ -f /etc/nginx/sites-enabled/dtunnel-panel || -f /etc/nginx/sites-enabled/dtunnel-panel-https ]] && systemctl is-active --quiet nginx 2>/dev/null; then
     echo -e "${G}ATIVO${NC}"
   else
     echo -e "${Y}INATIVO${NC}"
@@ -170,15 +170,21 @@ panel_is_private() {
 }
 
 panel_url() {
-  if [[ -f /etc/nginx/sites-enabled/dtunnel-panel-https ]]; then
-    awk '/^[[:space:]]*server_name / { sub(/;$/, "", $2); print "https://" $2; exit }' "$NGINX_HTTPS_SITE"
-  elif panel_is_private; then
-    echo "https://${DT_PUBLIC_HOST}"
-  elif grep -Eq '^[[:space:]]*listen[[:space:]]+81;' "${NGINX_SITE}" 2>/dev/null && systemctl is-active --quiet nginx; then
-    echo "http://${DT_PUBLIC_HOST}:81"
-  else
-    echo "http://${DT_PUBLIC_HOST}:${DT_PANEL_PORT}"
-  fi
+  local site port domain scheme
+  for scheme in https http; do
+    site="$NGINX_HTTPS_SITE"
+    [[ "$scheme" == https ]] || site="$NGINX_SITE"
+    [[ -f "/etc/nginx/sites-enabled/${site##*/}" ]] && systemctl is-active --quiet nginx || continue
+    port=$(site_port "$site" "$scheme")
+    domain=$(awk '$1=="server_name" {sub(/;$/, "", $2); print $2; exit}' "$site")
+    if [[ -n "$domain" && -n "$port" ]]; then
+      [[ "$scheme:$port" != https:443 && "$scheme:$port" != http:80 ]] || port=""
+      echo "${scheme}://${domain}${port:+:$port}"
+      return
+    fi
+  done
+  if panel_is_private; then echo "http://127.0.0.1:${DT_PANEL_PORT} (LOCAL)"
+  else echo "http://${DT_PUBLIC_HOST}:${DT_PANEL_PORT}"; fi
 }
 
 # Caminho da server.key (novo local; cai para o antigo se ainda não migrou).
@@ -263,6 +269,158 @@ service_action() {
   pause
 }
 
+site_port() {
+  [[ -f "$1" ]] || return 0
+  awk -v scheme="$2" '$1=="listen" && $2 ~ /^[0-9]+;?$/ {
+    if ((scheme=="https") == ($0 ~ /[[:space:]]ssl[[:space:];]/)) {
+      sub(/;$/, "", $2); print $2; exit
+    }
+  }' "$1"
+}
+
+change_proxy_port() (
+  local scheme=$1 site=$NGINX_SITE port old domain enabled busy candidate backup
+  local had_site=0 had_link=0
+  [[ "$scheme" != https ]] || site=$NGINX_HTTPS_SITE
+  enabled="/etc/nginx/sites-enabled/${site##*/}"
+  if [[ "$scheme" == https && ! -f "$site" ]]; then
+    echo "Ative um certificado primeiro."
+    return 1
+  fi
+  old=$(site_port "$site" "$scheme") || return 1
+  if [[ "$scheme" == https ]]; then
+    echo "HTTPS CLOUDFLARE • 443 / 2053 / 2083 / 2087 / 2096 / 8443"
+  fi
+  read -rp "PORTA ${scheme^^} [${old:-81}]: " port || return 1
+  port=${port:-${old:-81}}
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || { echo "Porta inválida."; return 1; }
+  if [[ "$scheme" == https && ! "$port" =~ ^(443|2053|2083|2087|2096|8443)$ ]]; then
+    echo "Escolha uma das portas HTTPS listadas."
+    return 1
+  fi
+  if [[ "$port" == "$DT_GRPC_PORT" || "$port" == "$DT_PANEL_PORT" ]]; then
+    echo "Porta reservada pelo serviço DTunnel."
+    return 1
+  fi
+  busy=$(ss -H -ltn "sport = :$port") || return 1
+  if [[ -n "$busy" && ( "$port" != "$old" || ! -f "$enabled" ) ]]; then
+    echo "Essa porta já está em uso."
+    return 1
+  fi
+  candidate=$(mktemp) || return 1
+  backup=$(mktemp) || { rm -f "$candidate"; return 1; }
+  trap 'rm -f "$candidate" "$backup"' EXIT
+  if [[ -f "$site" ]]; then
+    if [[ -z "$old" || $(awk '$1=="listen"{n++} END{print n+0}' "$site") != 1 ]]; then
+      echo "Este site tem diretivas listen personalizadas. Confira $site antes de editar."
+      return 1
+    fi
+    cp -p "$site" "$backup" || return 1
+    had_site=1
+    sed -E "s/^([[:space:]]*listen[[:space:]]+)$old([;[:space:]])/\\1$port\\2/" "$site" > "$candidate" || return 1
+  else
+    read -rp "DOMÍNIO DO PAINEL [$DT_PUBLIC_HOST]: " domain || return 1
+    domain=${domain:-$DT_PUBLIC_HOST}
+    [[ "$domain" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]{1,63}$ ]] || { echo "Host inválido."; return 1; }
+    if ! command -v nginx >/dev/null; then
+      apt-get update -qq && apt-get install -y nginx || return 1
+    fi
+    cat > "$candidate" <<EOF
+server {
+    listen ${port};
+    server_name ${domain};
+    client_max_body_size 25M;
+    location / {
+        proxy_pass http://127.0.0.1:${DT_PANEL_PORT};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+}
+EOF
+  fi
+  if [[ -e "$enabled" || -L "$enabled" ]]; then
+    [[ -L "$enabled" && $(readlink -f "$enabled") == "$site" ]] || { echo "Site ativo personalizado: $enabled"; return 1; }
+    had_link=1
+  fi
+  install -m 644 "$candidate" "$site" || return 1
+  if ln -sfn "$site" "$enabled" && nginx -t && systemctl reload-or-restart nginx; then
+    if ufw_active; then ufw allow "$port/tcp" || return 1; fi
+    echo "Porta ${scheme^^} configurada: $port. Confira a entrada TCP no firewall da hospedagem."
+    echo "Painel: $(panel_url)"
+  else
+    if (( had_site )); then cp -p "$backup" "$site"; else rm -f "$site"; fi
+    if (( ! had_link )); then rm -f "$enabled"; fi
+    nginx -t && systemctl reload-or-restart nginx
+    return 1
+  fi
+)
+
+disable_proxy() {
+  local enabled="/etc/nginx/sites-enabled/${1##*/}" consent
+  [[ -L "$enabled" && $(readlink -f "$enabled") == "$1" ]] || { echo "Site gerenciado já desativado ou personalizado."; return 1; }
+  if [[ "$1" == "$NGINX_SITE" && -n "$(site_port "$1" https)" ]]; then
+    echo "O site legado também serve HTTPS. Revise $1 antes de desativá-lo."
+    return 1
+  fi
+  read -rp "DESATIVAR O SITE ${1##*/} NO NGINX? [s/N] " consent
+  [[ "${consent,,}" == s ]] || return 0
+  rm "$enabled" || return 1
+  if nginx -t && systemctl reload nginx; then
+    echo "Site desativado. A configuração foi guardada para reativação."
+  else
+    ln -s "$1" "$enabled" && nginx -t && systemctl reload nginx
+    return 1
+  fi
+}
+
+web_menu() {
+  local choice confirm
+  while true; do
+    load_env
+    clear
+    box_top
+    box_center "${C}PAINEL WEB • NGINX E CERTIFICADOS"
+    box_sep
+    box_line "${C}NGINX: $(get_nginx_label)"
+    box_line "${C}ACESSO: ${W}$(panel_url)"
+    box_sep
+    box_opt "1" "VER CREDENCIAIS E ENDPOINTS"
+    box_opt "2" "ATIVAR OU ALTERAR PORTA HTTP DO NGINX"
+    box_opt "3" "ATIVAR HTTPS / ESCOLHER CERTIFICADO"
+    box_opt "4" "ATIVAR OU ALTERAR PORTA HTTPS"
+    box_opt "5" "DESATIVAR SITE HTTP DO PAINEL"
+    box_opt "6" "DESATIVAR SITE HTTPS DO PAINEL"
+    box_subsep
+    box_opt "7" "DESINSTALAR NGINX DA VPS"
+    box_opt "0" "VOLTAR AO MENU PRINCIPAL"
+    box_bottom
+    read -rp "$(echo -e "${C}DIGITE A OPÇÃO: ${NC}")" choice || return
+    case "$choice" in
+      1) show_credentials; continue ;;
+      2) change_proxy_port http || echo "Confira a mensagem acima." ;;
+      3) configure_panel_https || echo "Confira a mensagem acima." ;;
+      4) change_proxy_port https || echo "Confira a mensagem acima." ;;
+      5) disable_proxy "$NGINX_SITE" || echo "Confira a mensagem acima." ;;
+      6) disable_proxy "$NGINX_HTTPS_SITE" || echo "Confira a mensagem acima." ;;
+      7)
+        echo "A remoção afeta TODOS os sites servidos pelo Nginx nesta VPS."
+        read -rp "DIGITE DESINSTALAR PARA CONTINUAR: " confirm
+        if [[ "$confirm" == DESINSTALAR ]]; then
+          local -a packages=()
+          mapfile -t packages < <(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'nginx*' 2>/dev/null | awk '$1=="installed" && $2 ~ /^nginx(-(core|common|full|light|extras))?$/ {print $2}')
+          if (( ${#packages[@]} )); then apt-get remove "${packages[@]}" || echo "Remoção não concluída."
+          else echo "Nenhum pacote Nginx instalado pelo apt."; fi
+        fi ;;
+      0|00) return 0 ;;
+      *) echo "Opção inválida." ;;
+    esac
+    pause
+  done
+}
+
 configure_panel_https() (
   load_env
   local domain consent token credentials cert_dir candidate backup enabled
@@ -274,14 +432,43 @@ configure_panel_https() (
   fi
   local mode cert_name listener
   local -a auth_args=() verify_args=()
-  echo "1) Let's Encrypt via HTTP (sem token). A porta 80 pública deve encaminhar o desafio ao Nginx."
-  echo "2) Autoassinado local. Exige confiança explícita no certificado; incompatível com o Full (strict) padrão."
-  echo "3) Let's Encrypt via DNS da Cloudflare (com token)."
-  read -rp "Tipo de certificado [1/2/3, 0 para voltar]: " mode
+  local port
+  port=$(site_port "$NGINX_HTTPS_SITE" https)
+  port=${port:-443}
+  clear
+  box_top
+  box_center "${C}CERTIFICADO HTTPS DO PAINEL"
+  box_sep
+  box_opt "1" "LET'S ENCRYPT VIA HTTP • SEM TOKEN"
+  box_line "${W}O DESAFIO USA A PORTA 80 PÚBLICA."
+  box_opt "2" "AUTOASSINADO LOCAL"
+  box_line "${W}EXIGE CONFIANÇA MANUAL NO CERTIFICADO."
+  box_opt "3" "LET'S ENCRYPT VIA DNS • TOKEN CLOUDFLARE"
+  box_sep
+  box_opt "0" "VOLTAR"
+  box_bottom
+  read -rp "$(echo -e "${C}TIPO DE CERTIFICADO: ${NC}")" mode
   case "$mode" in
     0|"") return 0 ;;
-    1|3) read -rp "Aceita os termos do Let's Encrypt e deseja ativar HTTPS na porta 443? [s/N] " consent ;;
-    2) read -rp "Deseja gerar o certificado autoassinado e ativar HTTPS na porta 443? [s/N] " consent ;;
+    1|2|3) ;;
+    *) echo "Opção inválida."; return 1 ;;
+  esac
+  echo "PORTAS HTTPS • 443 / 2053 / 2083 / 2087 / 2096 / 8443"
+  local selected
+  read -rp "PORTA HTTPS [$port]: " selected || return 1
+  port=${selected:-$port}
+  if [[ ! "$port" =~ ^(443|2053|2083|2087|2096|8443)$ || "$port" == "$DT_PANEL_PORT" || "$port" == "$DT_GRPC_PORT" ]]; then
+    echo "Porta incompatível ou reservada pelo serviço DTunnel."
+    return 1
+  fi
+  listener=$(ss -H -ltnp "sport = :$port") || return 1
+  if [[ -n "$listener" ]] && grep -qv '"nginx"' <<< "$listener"; then
+    echo "Outro processo ocupa a porta $port."
+    return 1
+  fi
+  case "$mode" in
+    1|3) read -rp "Aceita os termos do Let's Encrypt e deseja ativar HTTPS na porta ${port}? [s/N] " consent ;;
+    2) read -rp "Deseja gerar o certificado autoassinado e ativar HTTPS na porta ${port}? [s/N] " consent ;;
     *) echo "Opção inválida."; return 1 ;;
   esac
   [[ "${consent,,}" == s ]] || return 0
@@ -348,7 +535,7 @@ configure_panel_https() (
   [[ ! -L "$enabled" ]] || had_link=1
   cat > "$candidate" <<EOF
 server {
-    listen 443 ssl;
+    listen ${port} ssl;
     server_name ${domain};
     ssl_certificate ${cert_dir}/fullchain.pem;
     ssl_certificate_key ${cert_dir}/privkey.pem;
@@ -367,9 +554,9 @@ EOF
   install -m 644 "$candidate" "$NGINX_HTTPS_SITE" || return 1
   if ln -sfn "$NGINX_HTTPS_SITE" "$enabled" && nginx -t && systemctl reload-or-restart nginx &&
      curl --retry 4 --retry-delay 1 --retry-all-errors --retry-max-time 15 "${verify_args[@]}" --noproxy '*' -fsS -o /dev/null --connect-timeout 5 --max-time 10 \
-       --resolve "${domain}:443:127.0.0.1" "https://${domain}/"; then
-    if ufw_active; then ufw allow 443/tcp || return 1; fi
-    echo "HTTPS do painel ativo: https://${domain}"
+       --resolve "${domain}:${port}:127.0.0.1" "https://${domain}:${port}/"; then
+    if ufw_active; then ufw allow "$port/tcp" || return 1; fi
+    echo "HTTPS do painel ativo: $(panel_url)"
     if [[ "$mode" == 2 ]]; then
       echo "Certificado local válido por 365 dias: $cert_dir/fullchain.pem"
     else
@@ -379,8 +566,8 @@ EOF
   else
     echo "Certificado configurado em $cert_dir/fullchain.pem:"
     openssl x509 -in "$cert_dir/fullchain.pem" -noout -issuer -subject -fingerprint -sha256 || true
-    echo "Certificado apresentado localmente na 443 para $domain, antes da restauração:"
-    timeout 5 openssl s_client -connect 127.0.0.1:443 -servername "$domain" </dev/null 2>/dev/null |
+    echo "Certificado apresentado localmente na $port para $domain, antes da restauração:"
+    timeout 5 openssl s_client -connect "127.0.0.1:$port" -servername "$domain" </dev/null 2>/dev/null |
       openssl x509 -noout -issuer -subject -fingerprint -sha256 || true
     if (( had_site )); then cp -p "$backup" "$NGINX_HTTPS_SITE"; else rm -f "$NGINX_HTTPS_SITE"; fi
     if (( ! had_link )); then rm -f "$enabled"; fi
@@ -404,7 +591,7 @@ configure_domain() {
   echo -e "${Y}ORIENTAÇÃO CLOUDFLARE:${NC}"
   echo -e "${C} • APONTE O REGISTRO ${W}A${C} DO DOMÍNIO/SUBDOMÍNIO PARA O IP DESTA VPS.${NC}"
   echo -e "${C} • PARA GRPC NA PORTA ${W}8443${C}, DEIXE A NUVEM ${W}CINZA (DNS ONLY)${C}${NC}"
-  echo -e "${C}   OU UTILIZE PORTAS COMPATÍVEIS COM PROXY LARANJA (${W}2053, 2083, 2087, 2096, 8443${C}).${NC}"
+  echo -e "${C} • PARA HTTPS DO PAINEL COM PROXY LARANJA, USE A OPÇÃO 08.${NC}"
   echo ""
 
   read -rp "$(echo -e "${C}DOMÍNIO OU SUBDOMÍNIO ${Y}(${W}EX: PAINEL.SEUDOMINIO.COM${Y})${C}: ${W}")" domain
@@ -433,75 +620,9 @@ configure_domain() {
     chmod 644 "${CERTS_DIR}/server.pem"
   fi
 
-  read -rp "$(echo -e "${C}ATIVAR PROXY REVERSO NGINX ${Y}(${W}HTTP 81 / HTTPS 443${Y})${C} PARA O PAINEL? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" setup_nginx
-  echo -en "${NC}"
-
-  if [[ "${setup_nginx,,}" == "s" ]]; then
-    export DEBIAN_FRONTEND=noninteractive
-    echo -e "${C}==> INSTALANDO E CONFIGURANDO NGINX...${NC}"
-    apt-get update -qq
-    apt-get install -y -qq nginx certbot python3-certbot-nginx
-
-    cat > "${NGINX_SITE}" <<EOF
-server {
-    listen 81;
-    server_name ${domain};
-
-    client_max_body_size 25M;
-
-    location / {
-        proxy_pass http://127.0.0.1:${DT_PANEL_PORT};
-        proxy_http_version 1.1;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-}
-EOF
-    ln -sf "${NGINX_SITE}" /etc/nginx/sites-enabled/dtunnel-panel
-    rm -f /etc/nginx/sites-enabled/default
-    nginx -t && systemctl reload-or-restart nginx
-
-    if ufw_active; then
-      ufw allow 81/tcp >/dev/null 2>&1 || true
-      ufw allow 443/tcp >/dev/null 2>&1 || true
-    fi
-
-    read -rp "$(echo -e "${C}EMITIR CERTIFICADO SSL LET'S ENCRYPT AGORA? (HTTP-01 REQUER A PORTA 80 DISPONÍVEL) ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" issue_ssl
-    echo -en "${NC}"
-    ssl_ok=0
-    if [[ "${issue_ssl,,}" == "s" ]]; then
-      if certbot --nginx -d "${domain}" --non-interactive --agree-tos --register-unsafely-without-email --redirect; then
-        ssl_ok=1
-      else
-        echo -e "${Y}AVISO: FALHA NO CERTBOT (VERIFIQUE A PROPAGAÇÃO DNS OU DESATIVE TEMPORARIAMENTE O PROXY CLOUDFLARE).${NC}"
-      fi
-    fi
-
-    # Só tranca o painel em localhost depois que o HTTPS estiver funcionando; caso contrário
-    # o painel ficaria inacessível por HTTP direto e sem SSL pelo Nginx.
-    if [[ "${ssl_ok}" == "1" ]]; then
-      set_env_var "DT_PANEL_BIND" "127.0.0.1"
-      if ufw_active; then
-        ufw delete allow "${DT_PANEL_PORT}/tcp" >/dev/null 2>&1 || true
-      fi
-      echo -e "${G}PAINEL AGORA ESCUTA APENAS EM LOCALHOST (ACESSO SOMENTE VIA HTTPS).${NC}"
-    else
-      echo -e "${Y}AVISO: SEM SSL ATIVO O PAINEL CONTINUA EM HTTP PURO NA PORTA ${W}${DT_PANEL_PORT}${Y}.${NC}"
-      echo -e "${Y}EMITA O CERTIFICADO E RODE ESTA OPÇÃO NOVAMENTE PARA TRANCAR O PAINEL.${NC}"
-    fi
-  fi
-
-  systemctl restart dtunnel-server 2>/dev/null || true
-  echo ""
-  echo -e "${G}DOMÍNIO ${W}${domain}${G} CONFIGURADO COM SUCESSO!${NC}"
-  if panel_is_private; then
-    echo -e "${C}PAINEL (HTTPS): ${W}https://${domain}${NC}"
-  else
-    echo -e "${C}PAINEL DIRETO : ${W}http://${domain}:${DT_PANEL_PORT}${NC}"
-    [[ "${setup_nginx,,}" == "s" ]] && echo -e "${C}PAINEL NGINX  : ${W}http://${domain}:81${NC}"
-  fi
+  systemctl restart dtunnel-server || return 1
+  echo -e "${G}DOMÍNIO DO SERVIDOR CONFIGURADO: ${W}${domain}${NC}"
+  echo -e "${C}CONFIGURE O PROXY WEB E O CERTIFICADO NA OPÇÃO 08.${NC}"
   echo -e "${Y}LEMBRETE: GERE UM NOVO APK PARA EMBUTIR O NOVO HOST (${W}${domain}${Y}).${NC}"
   pause
 }
@@ -556,7 +677,7 @@ change_panel_port() {
   systemctl restart dtunnel-server 2>/dev/null || true
   echo -e "${G}PORTA DO PAINEL ALTERADA PARA ${W}${new_port}${G} COM SUCESSO!${NC}"
   if panel_is_private; then
-    echo -e "${C}ACESSO: ${W}https://${DT_PUBLIC_HOST}${C} (VIA NGINX)${NC}"
+    echo -e "${C}ACESSO: ${W}$(panel_url)${C}${NC}"
   else
     echo -e "${C}NOVO ACESSO: ${W}http://${DT_PUBLIC_HOST}:${new_port}${NC}"
   fi
@@ -723,11 +844,10 @@ while true; do
   box_opt "06" "MUDAR PORTA PADRÃO DO PAINEL WEB"
   box_opt "07" "MUDAR PORTA DO SERVIDOR GRPC"
   box_subsep
-  box_opt "08" "VER CREDENCIAIS E ENDPOINTS DE ACESSO"
+  box_opt "08" "PAINEL WEB • NGINX, CERTIFICADOS E ACESSO"
   box_opt "09" "MONITORAR LOGS EM TEMPO REAL (CTRL+C SAI)"
   box_opt "10" "DESINSTALAR PAINEL COMPLETAMENTE"
   box_opt "11" "REDEFINIR SENHA DO PAINEL"
-  box_opt "12" "ATIVAR HTTPS DO PAINEL (LET'S ENCRYPT / AUTOASSINADO)"
   box_subsep
   box_opt "00" "SAIR DO GERENCIADOR"
   box_bottom
@@ -743,11 +863,10 @@ while true; do
     5|05) configure_domain ;;
     6|06) change_panel_port ;;
     7|07) change_grpc_port ;;
-    8|08) show_credentials ;;
+    8|08|12) web_menu ;;
     9|09) clear; tail -n 50 -f "${LOG_FILE}" || true ;;
     10)   uninstall_panel ;;
     11)   reset_panel_password ;;
-    12)   configure_panel_https || echo "Verifique a mensagem acima."; pause ;;
     0|00) clear; exit 0 ;;
     *)    echo -e "${R}OPÇÃO INVÁLIDA! TENTE NOVAMENTE.${NC}"; sleep 1 ;;
   esac
