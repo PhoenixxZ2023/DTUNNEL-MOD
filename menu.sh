@@ -330,7 +330,7 @@ configure_panel_https() (
     certbot certonly "${auth_args[@]}" \
       --cert-name "$cert_name" -d "$domain" --non-interactive --agree-tos \
       --register-unsafely-without-email --keep-until-expiring \
-      --deploy-hook 'if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi' || {
+      --deploy-hook '/bin/sh -c "if systemctl is-active --quiet nginx; then nginx -t && systemctl reload nginx; fi"' || {
       echo "Falha na emissão. Confira a mensagem do Certbot antes de tentar novamente."
       return 1
     }
