@@ -848,6 +848,7 @@ while true; do
   box_opt "09" "MONITORAR LOGS EM TEMPO REAL (CTRL+C SAI)"
   box_opt "10" "DESINSTALAR PAINEL COMPLETAMENTE"
   box_opt "11" "REDEFINIR SENHA DO PAINEL"
+  box_opt "13" "ATUALIZAR GERENCIADOR, PAINEL E COMPILADOR"
   box_subsep
   box_opt "00" "SAIR DO GERENCIADOR"
   box_bottom
@@ -867,6 +868,8 @@ while true; do
     9|09) clear; tail -n 50 -f "${LOG_FILE}" || true ;;
     10)   uninstall_panel ;;
     11)   reset_panel_password ;;
+    13)   if bash "$REPO_DIR/atualizar.sh"; then exec bash "$REPO_DIR/menu.sh"; fi
+          pause ;;
     0|00) clear; exit 0 ;;
     *)    echo -e "${R}OPÇÃO INVÁLIDA! TENTE NOVAMENTE.${NC}"; sleep 1 ;;
   esac
