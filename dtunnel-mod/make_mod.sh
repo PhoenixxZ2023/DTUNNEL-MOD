@@ -42,7 +42,15 @@ if [[ ! -f "${CERTS_DIR}/ca.pem" || ! -f "${CERTS_DIR}/server_reply_key.json" ]]
   exit 1
 fi
 
-for tool in apktool zipalign apksigner python3 keytool; do
+# O nome da base pode ser personalizado por DT_APK_ORIG.
+base_sha=$(sha256sum -- "${ORIG_APK}")
+base_sha=${base_sha%% *}
+centralizado_sha=c1316d5125ad6edec821d3434504eb1555d04dddb50a031fa8da264f7ef8ee72
+tools=(apksigner python3 keytool)
+if [[ "$base_sha" != "$centralizado_sha" ]]; then
+  tools+=(apktool zipalign)
+fi
+for tool in "${tools[@]}"; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     echo "Erro: ferramenta obrigatória não encontrada no PATH: ${tool}" >&2
     exit 1
@@ -66,6 +74,37 @@ elif [[ -z "${KEY_PASS}" ]]; then
   # usavam "dtunnel2026": informe-a (ou troque-a com keytool -storepasswd) em DT_APK_SIGNING_KEY_PASS.
   echo "Erro: defina DT_APK_SIGNING_KEY_PASS em /etc/dtunnel-apk-build.env para usar a keystore ${KEYSTORE}." >&2
   exit 1
+fi
+
+if [[ "$base_sha" == "$centralizado_sha" ]]; then
+  echo "==> Preparando DTunnel 5.0.2 centralizado para ${HOST}:${PORT}..."
+  mkdir -p "${DIST_DIR}"
+  temp=$(mktemp -d "${DIST_DIR}/.build-502.XXXXXXXX")
+  trap 'rm -rf -- "$temp"' EXIT
+  cp -- "${ORIG_APK}" "$temp/base.apk"
+  python3 - "$temp/base.apk" "$HOST" "$PORT" "$CERTS_DIR" <<'ASSETS'
+import json
+import sys
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+apk, host, port_text, certs = sys.argv[1:]
+port = int(port_text)
+if not 1 <= port <= 65535:
+    sys.exit("Porta gRPC inválida")
+# Acrescentar entradas preserva os offsets das bibliotecas nativas e do DEX.
+with ZipFile(apk, "a", compression=ZIP_DEFLATED) as archive:
+    archive.writestr("assets/panel.json", json.dumps({"host": host, "port": port}))
+    for name in ("ca.pem", "server_reply_key.json"):
+        archive.write(Path(certs) / name, "assets/" + name)
+ASSETS
+  apksigner sign --ks "$KEYSTORE" --ks-key-alias "$KEY_ALIAS" \
+    --ks-pass env:DT_APK_SIGNING_KEY_PASS --key-pass env:DT_APK_SIGNING_KEY_PASS \
+    --out "$temp/signed.apk" "$temp/base.apk"
+  apksigner verify --verbose "$temp/signed.apk"
+  mv -f -- "$temp/signed.apk" "$OUT_SIGNED"
+  echo "==> APK pronto: $OUT_SIGNED"
+  exit 0
 fi
 
 rm -rf "${WORK_DIR}"
