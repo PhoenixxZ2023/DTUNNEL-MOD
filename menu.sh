@@ -366,7 +366,7 @@ server {
 EOF
   install -m 644 "$candidate" "$NGINX_HTTPS_SITE" || return 1
   if ln -sfn "$NGINX_HTTPS_SITE" "$enabled" && nginx -t && systemctl reload-or-restart nginx &&
-     curl "${verify_args[@]}" --noproxy '*' -fsS -o /dev/null --connect-timeout 5 --max-time 10 \
+     curl --retry 4 --retry-delay 1 --retry-all-errors --retry-max-time 15 "${verify_args[@]}" --noproxy '*' -fsS -o /dev/null --connect-timeout 5 --max-time 10 \
        --resolve "${domain}:443:127.0.0.1" "https://${domain}/"; then
     if ufw_active; then ufw allow 443/tcp || return 1; fi
     echo "HTTPS do painel ativo: https://${domain}"
@@ -377,6 +377,11 @@ EOF
       echo "Na Cloudflare, aponte o registro do painel para a VPS e use Full (strict)."
     fi
   else
+    echo "Certificado configurado em $cert_dir/fullchain.pem:"
+    openssl x509 -in "$cert_dir/fullchain.pem" -noout -issuer -subject -fingerprint -sha256 || true
+    echo "Certificado apresentado localmente na 443 para $domain, antes da restauração:"
+    timeout 5 openssl s_client -connect 127.0.0.1:443 -servername "$domain" </dev/null 2>/dev/null |
+      openssl x509 -noout -issuer -subject -fingerprint -sha256 || true
     if (( had_site )); then cp -p "$backup" "$NGINX_HTTPS_SITE"; else rm -f "$NGINX_HTTPS_SITE"; fi
     if (( ! had_link )); then rm -f "$enabled"; fi
     nginx -t && systemctl reload-or-restart nginx
