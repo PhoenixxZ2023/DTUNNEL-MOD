@@ -665,7 +665,19 @@
 
   async function importAppTheme(file) {
     try {
-      const payload = JSON.parse(await file.text());
+      const contents = await file.text();
+      const name = file.name.replace(/\.(html?|json)$/i, '') || 'Tema';
+      let payload;
+      if (/\.html?$/i.test(file.name)) {
+        if (!contents.trim()) throw new Error('O arquivo HTML está vazio.');
+        payload = { name, appConfigs: [
+          { name: 'APP_LAYOUT_WEBVIEW_ENABLED', type: 'BOOLEAN', value: true },
+          { name: 'APP_LAYOUT_WEBVIEW', type: 'HTML', value: contents }
+        ] };
+      } else {
+        const parsed = JSON.parse(contents);
+        payload = Array.isArray(parsed) ? { name, appConfigs: parsed } : parsed;
+      }
       const theme = await api('/api/app-themes/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       await load();
       toast(`Tema “${theme.name}” importado.`, 'ok');
@@ -1547,7 +1559,11 @@
     const dirtySave = $('#dirtySave');
     if (dirtySave) dirtySave.addEventListener('click', save);
     $('#export').addEventListener('click', exportJson);
-    $('#import').addEventListener('click', () => $('#importFile').click());
+    $('#import').addEventListener('click', () => {
+      const picker = $('#importFile');
+      picker.accept = current === 'app_configs' ? '.json,.html,.htm,application/json,text/html' : '.json,application/json';
+      picker.click();
+    });
     $('#importFile').addEventListener('change', (ev) => {
       const f = ev.target.files && ev.target.files[0];
       if (f) current === 'app_configs' ? importAppTheme(f) : importJson(f);
