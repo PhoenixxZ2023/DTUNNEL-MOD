@@ -234,6 +234,12 @@ install_panel() {
   fi
 
   echo ""
+  local multiport_answer
+  local -x DTUNNEL_MULTIPORT=${DTUNNEL_MULTIPORT:-0}
+  if ! ufw_active && [[ ! -f /etc/dtunnel-multiport.interface ]]; then
+    read -rp "Liberar TCP 80,81,443,2053,2083,2087,2096,8080,8081,8443,8888 para qualquer IPv4 após reiniciar? [s/N] " multiport_answer
+    if [[ ${multiport_answer,,} == s ]]; then DTUNNEL_MULTIPORT=1; fi
+  fi
   if [[ "${with_apk,,}" == "s" && -f "${repo_base}/install-all.sh" ]]; then
     chmod +x "${repo_base}/install-all.sh"
     "${repo_base}/install-all.sh" "${host}" "${grpc_port}" "${panel_port}"
@@ -816,6 +822,9 @@ uninstall_panel() {
     echo -e "${G}SERVIÇO REMOVIDO. DADOS EM ${W}${APP_DIR}/data${G} E CHAVES EM ${W}${KEYS_DIR}${G} MANTIDOS.${NC}"
   fi
 
+  if [[ -f /etc/dtunnel-multiport.interface ]]; then
+    bash "$REPO_DIR/dtunnel-server/multiport.sh" uninstall || return 1
+  fi
   rm -f /etc/logrotate.d/dtunnel-server
   rm -f /usr/local/bin/dtunnel
   rm -rf "${REPO_DIR}"
