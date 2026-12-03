@@ -244,6 +244,9 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
+if [[ ${DTUNNEL_MULTIPORT:-0} == 1 || -f /etc/dtunnel-multiport.interface ]]; then
+  bash "$SCRIPT_DIR/multiport.sh" install
+fi
 systemctl enable dtunnel-server
 systemctl restart dtunnel-server
 
