@@ -46,8 +46,14 @@ fi
 base_sha=$(sha256sum -- "${ORIG_APK}")
 base_sha=${base_sha%% *}
 centralizado_sha=c1316d5125ad6edec821d3434504eb1555d04dddb50a031fa8da264f7ef8ee72
+version_label=""
+case "$base_sha" in
+  "$centralizado_sha") version_label="5.0.2 centralizado" ;;
+  8587cbd80fdbdd4cdb13c23bf2e652abb78746943fa11086cd16f96957181303) version_label="5.0.3 temas" ;;
+  e7e34062a33e318a69886b0ce26f8ed114e72aad62f65f6dd3926f4284bca8e2) version_label="5.0.4 tema padrão" ;;
+esac
 tools=(apksigner python3 keytool)
-if [[ "$base_sha" != "$centralizado_sha" ]]; then
+if [[ -z "$version_label" ]]; then
   tools+=(apktool zipalign)
 fi
 for tool in "${tools[@]}"; do
@@ -76,8 +82,8 @@ elif [[ -z "${KEY_PASS}" ]]; then
   exit 1
 fi
 
-if [[ "$base_sha" == "$centralizado_sha" ]]; then
-  echo "==> Preparando DTunnel 5.0.2 centralizado para ${HOST}:${PORT}..."
+if [[ -n "$version_label" ]]; then
+  echo "==> Preparando DTunnel ${version_label} para ${HOST}:${PORT}..."
   mkdir -p "${DIST_DIR}"
   temp=$(mktemp -d "${DIST_DIR}/.build-502.XXXXXXXX")
   trap 'rm -rf -- "$temp"' EXIT
