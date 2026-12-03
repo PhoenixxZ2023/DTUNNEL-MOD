@@ -50,6 +50,7 @@ version_label=""
 case "$base_sha" in
   "$centralizado_sha") version_label="5.0.2 centralizado" ;;
   8587cbd80fdbdd4cdb13c23bf2e652abb78746943fa11086cd16f96957181303) version_label="5.0.3 temas" ;;
+  e7e34062a33e318a69886b0ce26f8ed114e72aad62f65f6dd3926f4284bca8e2) version_label="5.0.4 tema padrão" ;;
 esac
 tools=(apksigner python3 keytool)
 if [[ -z "$version_label" ]]; then
