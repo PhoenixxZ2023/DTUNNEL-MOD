@@ -51,6 +51,7 @@ case "$base_sha" in
   "$centralizado_sha") version_label="5.0.2 centralizado" ;;
   8587cbd80fdbdd4cdb13c23bf2e652abb78746943fa11086cd16f96957181303) version_label="5.0.3 temas" ;;
   e7e34062a33e318a69886b0ce26f8ed114e72aad62f65f6dd3926f4284bca8e2) version_label="5.0.4 tema padrão" ;;
+  83031a6650ca53fc197e5a73a6dd1c07b1d6783b395f95e4acef71ef835feba3) version_label="5.0.5 tema padrão" ;;
 esac
 if [[ -n "${3:-}" && "$ORIG_APK" != "${DT_APK_ORIG:-${SCRIPT_DIR}/apk/DTunnel_5.0.0.apk}" && -z "$version_label" ]]; then
   echo "Base automática sem SHA-256 reconhecido. Confira se o upload terminou e atualize o compilador para esta versão." >&2
