@@ -583,55 +583,60 @@ EOF
   fi
 )
 
-configure_domain() {
+configure_domain() (
   clear
   load_env
+  [[ -f "$ENV_FILE" ]] || { echo "Instale o painel primeiro."; pause; return; }
   box_top
-  box_center "${C}CONFIGURAR DOMÍNIO / SUBDOMÍNIO (CLOUDFLARE)"
+  box_center "${C}HOST PÚBLICO DO APP • GRPC"
+  box_line "${W}Host atual: ${DT_PUBLIC_HOST}:${DT_GRPC_PORT}"
+  box_opt "1" "CONFIGURAR DOMÍNIO / SUBDOMÍNIO"
+  box_opt "2" "REMOVER DOMÍNIO DO APP E USAR IPV4 DA VPS"
+  box_opt "0" "VOLTAR"
   box_bottom
-  echo ""
-  echo -e "${C}HOST ATUAL : ${W}${DT_PUBLIC_HOST}${NC}"
-  echo -e "${C}PORTA GRPC : ${W}${DT_GRPC_PORT}${NC}"
-  echo -e "${C}PORTA WEB  : ${W}${DT_PANEL_PORT}${NC}"
-  echo ""
-  echo -e "${Y}ORIENTAÇÃO CLOUDFLARE:${NC}"
-  echo -e "${C} • APONTE O REGISTRO ${W}A${C} DO DOMÍNIO/SUBDOMÍNIO PARA O IP DESTA VPS.${NC}"
-  echo -e "${C} • PARA GRPC NA PORTA ${W}8443${C}, DEIXE A NUVEM ${W}CINZA (DNS ONLY)${C}${NC}"
-  echo -e "${C} • PARA HTTPS DO PAINEL COM PROXY LARANJA, USE A OPÇÃO 08.${NC}"
-  echo ""
-
-  read -rp "$(echo -e "${C}DOMÍNIO OU SUBDOMÍNIO ${Y}(${W}EX: PAINEL.SEUDOMINIO.COM${Y})${C}: ${W}")" domain
-  echo -en "${NC}"
-  domain="$(echo "${domain}" | tr -d '[:space:]' | sed -E 's|^https?://||;s|/.*$||')"
-
-  if [[ -z "${domain}" || ! "${domain}" =~ ^[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
-    echo -e "${R}DOMÍNIO INVÁLIDO.${NC}"
-    pause
-    return
+  local choice host kind server_key tmp
+  read -rp "Opção: " choice
+  case "$choice" in
+    1)
+      echo "Para gRPC direto na 8443, use DNS Only na Cloudflare."
+      read -rp "Domínio ou subdomínio do app: " host
+      host=${host,,}
+      host=${host#https://}; host=${host#http://}; host=${host%/}
+      if [[ ! "$host" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ || ${#host} -gt 253 ]]; then
+        echo "Domínio inválido."; pause; return
+      fi
+      kind=DNS ;;
+    2)
+      echo "O painel web e os registros DNS continuam sob sua administração."
+      read -rp "IPv4 público da VPS: " host
+      if ! python3 -c 'import ipaddress, sys; ipaddress.IPv4Address(sys.argv[1])' "$host" 2>/dev/null; then
+        echo "IPv4 inválido."; pause; return
+      fi
+      kind=IP ;;
+    *) return ;;
+  esac
+  server_key=$(server_key_path)
+  tmp=$(mktemp -d "$CERTS_DIR/.host.XXXXXXXX") || return 1
+  trap 'rm -rf -- "$tmp"' EXIT
+  cp -p "$ENV_FILE" "$tmp/env" || return 1
+  if [[ ${DT_TLS:-1} == 1 ]]; then
+    cp -p "$CERTS_DIR/server.pem" "$tmp/old.pem" || return 1
+    openssl req -new -key "$server_key" -subj "/CN=$host" -out "$tmp/server.csr" || return 1
+    printf 'subjectAltName=%s:%s\nextendedKeyUsage=serverAuth\n' "$kind" "$host" > "$tmp/ext.cnf"
+    openssl x509 -req -in "$tmp/server.csr" -CA "$CERTS_DIR/ca.pem" -CAkey "$CA_KEY_DIR/ca.key" \
+      -set_serial "0x$(openssl rand -hex 16)" -out "$tmp/new.pem" -days 3650 -sha256 -extfile "$tmp/ext.cnf" || return 1
+    openssl verify -CAfile "$CERTS_DIR/ca.pem" "$tmp/new.pem" || return 1
+    chmod 644 "$tmp/new.pem" && mv -f "$tmp/new.pem" "$CERTS_DIR/server.pem" || return 1
   fi
-
-  set_env_var "DT_PUBLIC_HOST" "${domain}"
-
-  local server_key
-  server_key="$(server_key_path)"
-  if [[ -f "${CERTS_DIR}/ca.pem" && -f "${CA_KEY_DIR}/ca.key" && -f "${server_key}" ]]; then
-    echo -e "${C}==> REGENERANDO CERTIFICADO TLS GRPC PARA ${W}${domain}${C}...${NC}"
-    local tmp_dir
-    tmp_dir="$(mktemp -d)"
-    openssl req -new -key "${server_key}" -subj "/CN=${domain}" -out "${tmp_dir}/server.csr" 2>/dev/null
-    printf "subjectAltName=DNS:%s\nextendedKeyUsage=serverAuth\n" "${domain}" > "${tmp_dir}/ext.cnf"
-    openssl x509 -req -in "${tmp_dir}/server.csr" -CA "${CERTS_DIR}/ca.pem" -CAkey "${CA_KEY_DIR}/ca.key" \
-      -CAcreateserial -out "${CERTS_DIR}/server.pem" -days 3650 -sha256 -extfile "${tmp_dir}/ext.cnf" 2>/dev/null
-    rm -rf "${tmp_dir}"
-    chmod 644 "${CERTS_DIR}/server.pem"
+  if ! set_env_var DT_PUBLIC_HOST "$host" || ! systemctl restart dtunnel-server; then
+    cp -p "$tmp/env" "$ENV_FILE" || return 1
+    if [[ -f "$tmp/old.pem" ]]; then mv -f "$tmp/old.pem" "$CERTS_DIR/server.pem" || return 1; fi
+    systemctl restart dtunnel-server || return 1
+    echo "Falha na alteração. Host anterior restaurado."; pause; return
   fi
-
-  systemctl restart dtunnel-server || return 1
-  echo -e "${G}DOMÍNIO DO SERVIDOR CONFIGURADO: ${W}${domain}${NC}"
-  echo -e "${C}CONFIGURE O PROXY WEB E O CERTIFICADO NA OPÇÃO 08.${NC}"
-  echo -e "${Y}LEMBRETE: GERE UM NOVO APK PARA EMBUTIR O NOVO HOST (${W}${domain}${Y}).${NC}"
+  echo "Destino para as próximas builds: $host:$DT_GRPC_PORT"
   pause
-}
+)
 
 change_panel_port() {
   clear
@@ -849,7 +854,7 @@ while true; do
   box_opt "03" "PARAR SERVIÇO DO PAINEL"
   box_opt "04" "REINICIAR SERVIÇO DO PAINEL"
   box_subsep
-  box_opt "05" "ADICIONAR DOMÍNIO / SUBDOMÍNIO (CLOUDFLARE)"
+  box_opt "05" "HOST DO APP • CONFIGURAR DOMÍNIO OU USAR IP"
   box_opt "06" "MUDAR PORTA PADRÃO DO PAINEL WEB"
   box_opt "07" "MUDAR PORTA DO SERVIDOR GRPC"
   box_subsep
