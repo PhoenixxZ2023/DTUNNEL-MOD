@@ -59,6 +59,9 @@ git -C "$stage/repo" fetch -q --depth=1 origin "$ref"
 git -C "$stage/repo" checkout -q --detach FETCH_HEAD
 commit=$(git -C "$stage/repo" rev-parse HEAD)
 if [[ -f "$repo/.dtunnel-installed" ]] && [[ $(cat "$repo/.dtunnel-installed") == "$commit" ]]; then
+  if [[ ${DTUNNEL_MULTIPORT:-0} == 1 || -f /etc/dtunnel-multiport.interface ]]; then
+    bash "$repo/dtunnel-server/multiport.sh" install
+  fi
   echo "Painel atualizado no commit $commit."
   exit 0
 fi
@@ -95,6 +98,9 @@ replace() {
   fi
   mv -T -- "$src" "$dst"
 }
+if [[ ${DTUNNEL_MULTIPORT:-0} == 1 || -f /etc/dtunnel-multiport.interface ]]; then
+  bash "$new/dtunnel-server/multiport.sh" install
+fi
 # O serviço é interrompido apenas após o download e a instalação das dependências.
 if systemctl is-active --quiet "$unit"; then was_active=1; fi
 systemctl stop "$unit"
