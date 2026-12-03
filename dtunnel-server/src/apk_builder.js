@@ -34,13 +34,32 @@ class ApkBuilder {
     return path.join(this._builderDir(), 'make_mod.sh');
   }
 
-  info() {
+  _baseApk() {
+    const dir = path.join(this._builderDir(), 'apk');
+    const configured = process.env.DT_APK_ORIG || path.join(dir, 'DTunnel_5.0.0.apk');
+    const versionOf = name => /^DTunnel[-_](\d+\.\d+\.\d+)(?:-[a-zA-Z0-9-]+)?\.apk$/.exec(name)?.[1];
+    const floor = versionOf(path.basename(configured));
+    if (!floor || path.dirname(configured) !== dir || !fs.existsSync(dir)) return configured;
+
+    const compare = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+    let selected = configured;
+    let version = floor;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const candidate = versionOf(entry.name);
+      if (entry.isFile() && candidate && compare(candidate, version) > 0) {
+        version = candidate;
+        selected = path.join(dir, entry.name);
+      }
+    }
+    return selected;
+  }
+
+  info(origApk = this._baseApk()) {
     const caPem = fs.existsSync(path.join(this.certsDir, 'ca.pem'));
     const replyPub = fs.existsSync(path.join(this.certsDir, 'server_reply_key.json'));
     const serverPem = fs.existsSync(path.join(this.certsDir, 'server.pem'));
     const replyPriv = fs.existsSync(path.join(this.keysDir, 'server_reply_key.pem'));
     const makeScript = this._makeScript();
-    const origApk = process.env.DT_APK_ORIG || path.join(this._builderDir(), 'apk', 'DTunnel_5.0.0.apk');
     const builderReady = fs.existsSync(makeScript) && fs.existsSync(origApk);
 
     return {
@@ -68,7 +87,8 @@ class ApkBuilder {
     if (current && current.status === 'running') {
       return current;
     }
-    const status = this.info();
+    const origApk = this._baseApk();
+    const status = this.info(origApk);
     if (!status.ready) throw new Error('Chaves públicas do servidor (ca.pem / server_reply_key.json) ausentes.');
     if (!status.builderReady) throw new Error('Compilador APK ou APK base não encontrado na VPS.');
     if (!this.publicHost || /SEU_IP|DOMINIO|localhost|0\.0\.0\.0/i.test(this.publicHost)) {
@@ -90,7 +110,7 @@ class ApkBuilder {
       id,
       status: 'running',
       startedAt: new Date().toISOString(),
-      log: '',
+      log: `Base selecionada: ${path.basename(origApk)}\n`,
       error: null,
       apkPath: outApk,
       downloadUrl: `/api/build/${id}/download`,
@@ -98,7 +118,7 @@ class ApkBuilder {
     this.jobs.set(id, job);
     this.currentJobId = id;
 
-    const child = spawn('bash', [this._makeScript(), String(this.publicHost), String(this.grpcPort)], {
+    const child = spawn('bash', [this._makeScript(), String(this.publicHost), String(this.grpcPort), origApk], {
       cwd: builderDir,
       env: this._childEnv(),
     });
