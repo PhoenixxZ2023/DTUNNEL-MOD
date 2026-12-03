@@ -13,7 +13,7 @@ fi
 
 HOST="${1:-${DT_PUBLIC_HOST:-}}"
 PORT="${2:-${DT_GRPC_PORT:-8443}}"
-ORIG_APK="${DT_APK_ORIG:-${SCRIPT_DIR}/apk/DTunnel_5.0.0.apk}"
+ORIG_APK="${3:-${DT_APK_ORIG:-${SCRIPT_DIR}/apk/DTunnel_5.0.0.apk}}"
 CERTS_DIR="${SCRIPT_DIR}/certs"
 WORK_DIR="${SCRIPT_DIR}/work"
 DIST_DIR="${SCRIPT_DIR}/dist"
@@ -52,6 +52,10 @@ case "$base_sha" in
   8587cbd80fdbdd4cdb13c23bf2e652abb78746943fa11086cd16f96957181303) version_label="5.0.3 temas" ;;
   e7e34062a33e318a69886b0ce26f8ed114e72aad62f65f6dd3926f4284bca8e2) version_label="5.0.4 tema padrão" ;;
 esac
+if [[ -n "${3:-}" && "$ORIG_APK" != "${DT_APK_ORIG:-${SCRIPT_DIR}/apk/DTunnel_5.0.0.apk}" && -z "$version_label" ]]; then
+  echo "Base automática sem SHA-256 reconhecido. Confira se o upload terminou e atualize o compilador para esta versão." >&2
+  exit 1
+fi
 tools=(apksigner python3 keytool)
 if [[ -z "$version_label" ]]; then
   tools+=(apktool zipalign)
@@ -88,6 +92,7 @@ if [[ -n "$version_label" ]]; then
   temp=$(mktemp -d "${DIST_DIR}/.build-502.XXXXXXXX")
   trap 'rm -rf -- "$temp"' EXIT
   cp -- "${ORIG_APK}" "$temp/base.apk"
+  printf '%s  %s\n' "$base_sha" "$temp/base.apk" | sha256sum -c --status || { echo "Base alterada durante a cópia. Gere novamente." >&2; exit 1; }
   python3 - "$temp/base.apk" "$HOST" "$PORT" "$CERTS_DIR" <<'ASSETS'
 import json
 import sys
