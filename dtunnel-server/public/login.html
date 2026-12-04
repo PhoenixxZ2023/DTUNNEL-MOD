@@ -27,16 +27,21 @@
       display: grid;
       gap: 14px;
     }
+    .login-wrap { background: radial-gradient(ellipse at 50% 22%, #23395c, #0b1120 62%); }
+    .login-wrap .login-card { border-top: 3px solid #629dff; }
+    .login-head { flex-direction: column; text-align: center; margin-bottom: 26px; }
+    .login-head h1 { margin: 0 0 4px; font-size: 1.65rem; }
+    .login-rocket { font-size: 2.8rem; }
   </style>
 </head>
 <body>
   <main class="login-wrap">
     <section class="card login-card">
       <div class="login-head">
-        <div class="brand-mark">DT</div>
+        <span class="login-rocket" aria-hidden="true">🚀</span>
         <div class="brand-text">
-          <strong>DTunnel Painel</strong>
-          <small>Administração gRPC &amp; APK</small>
+          <h1>DTunnel Mod</h1>
+          <small>Acesso ao painel administrativo</small>
         </div>
       </div>
       <form class="login-form" id="loginForm">
@@ -48,7 +53,7 @@
           <span>Senha</span>
           <input type="password" id="pass" autocomplete="current-password" required autofocus>
         </label>
-        <p class="form-error hidden" id="loginErr"></p>
+        <p class="form-error hidden" role="alert" id="loginErr"></p>
         <button class="btn primary" type="submit">Entrar no painel</button>
       </form>
     </section>
@@ -78,3 +83,4 @@
   </script>
 </body>
 </html>
+

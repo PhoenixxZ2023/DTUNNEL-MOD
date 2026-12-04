@@ -1101,3 +1101,12 @@ legend {
 .build-notes code {
   font-family: var(--mono); font-size: 12px; color: #c8d6f0;
 }
+
+
+.nav-group summary { cursor: pointer; padding: .75rem; font-weight: 650; }
+.nav-group .tab, .nav-group .side-action { width: 100%; padding-left: 1.5rem; }
+.sidebar { overflow-y: auto; }
+.overview-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); gap: 1rem; margin-bottom: 1rem; }
+.overview-link { display: grid; gap: .75rem; text-align: left; padding: 1.35rem; color: inherit; font: inherit; cursor: pointer; }
+.overview-link strong { font-size: 1.65rem; }
+.overview-link:hover, .overview-link:focus-visible { border-color: #629dff; }

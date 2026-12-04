@@ -20,41 +20,50 @@
       </div>
 
       <nav id="tabs" aria-label="Seções do painel">
-        <button class="tab active" type="button" data-file="configs">
+<button class="tab active" data-file="home" type="button">Visão geral</button>
+<details class="nav-group"><summary>Conexões</summary>
+<button class="tab" type="button" data-file="configs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12h16M12 4v16"/><circle cx="12" cy="12" r="8"/></svg>
           <span>Conexões</span>
         </button>
-        <button class="tab" type="button" data-file="categories">
+<button class="tab" type="button" data-file="categories">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7h7l2 2h9v9a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
           <span>Categorias</span>
         </button>
-        <button class="tab" type="button" data-file="cdns">
+<button class="tab" type="button" data-file="cdns">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>
           <span>Endpoints</span>
         </button>
-        <button class="tab" type="button" data-file="app_configs">
+</details>
+<details class="nav-group"><summary>Aplicativo</summary>
+<button class="tab" type="button" data-file="app_configs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
-          <span>Aplicativo</span>
+          <span>Temas e WebView</span>
         </button>
-        <button class="tab" type="button" data-file="texts">
+<button class="tab" type="button" data-file="texts">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h12M4 18h8"/></svg>
           <span>Textos</span>
         </button>
-        <button class="tab" type="button" data-file="build">
+</details>
+<button class="tab" type="button" data-file="build">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
           <span>Build APK</span>
         </button>
-        <button class="tab" type="button" data-file="logs">
+<details class="nav-group"><summary>Administração</summary>
+<button class="tab" type="button" data-file="logs">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></svg>
           <span>Logs</span>
         </button>
-      </nav>
-
-      <div class="side-foot">
-        <button class="side-action" id="changePass" type="button">
+<button class="side-action" id="changePass" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></svg>
           <span>Alterar senha</span>
         </button>
+<button class="side-action" type="button" id="logout">Sair do painel</button>
+</details>
+</nav>
+
+      <div class="side-foot">
+        
         <p class="side-version">DTunnel gRPC · v1.2</p>
       </div>
     </aside>
@@ -66,8 +75,8 @@
         </button>
         <div class="page-heading">
           <span class="eyebrow">PAINEL DE CONTROLE</span>
-          <h1 id="pageTitle">Conexões</h1>
-          <p id="pageSub">Gerencie as conexões entregues ao aplicativo.</p>
+          <h1 id="pageTitle">Visão geral</h1>
+          <p id="pageSub">Resumo do painel.</p>
         </div>
         <div class="status-pill" id="status">
           <span class="dot"></span>
@@ -152,3 +161,4 @@
   <script src="/app.js"></script>
 </body>
 </html>
+
