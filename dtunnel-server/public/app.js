@@ -4,6 +4,7 @@
   const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 
   const TITLES = {
+    home: 'Visão geral',
     configs: 'Conexões',
     categories: 'Categorias',
     cdns: 'Endpoints',
@@ -14,6 +15,7 @@
   };
 
   const SUBTITLES = {
+    home: 'Resumo do painel.',
     configs: 'Gerencie as conexões entregues ao aplicativo.',
     categories: 'Organize as conexões em grupos visíveis no app.',
     cdns: 'Cadastre os domínios/CDNs usados como endpoints.',
@@ -54,7 +56,7 @@
   const ICON_EMPTY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg>';
   const ICON_EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.5"/></svg>';
 
-  let current = 'configs';
+  let current = 'home';
   let rows = [];
   let dirty = false;
   let appThemes = [];
@@ -223,22 +225,53 @@
     }
   }
 
+  async function loadOverview(token) {
+    const editor = $('#editor');
+    editor.textContent = 'Carregando resumo…';
+    $('#count').textContent = '';
+    const [configs, categories, build] = await Promise.allSettled([
+      api('/api/configs'), api('/api/categories'), api('/api/build/current'),
+    ]);
+    if (token !== buildWatchToken || current !== 'home') return;
+    const count = result => Array.isArray(result.value?.data) ? result.value.data.length : 'Indisponível';
+    const job = build.value?.job;
+    const states = { running: 'Em andamento', done: 'Concluído', failed: 'Falhou' };
+    const status = build.status === 'rejected' ? 'Indisponível' : job ? states[job.status] || 'Em preparação' : 'Nenhum build registrado';
+    const cards = [['configs', 'Conexões', count(configs)], ['categories', 'Categorias', count(categories)], ['build', 'Último build APK', status]];
+    editor.innerHTML = '<div class="overview-grid">' + cards.map(([file, title, value]) =>
+      `<button type="button" class="card overview-link" data-section="${file}"><span>${title}</span><strong>${value}</strong></button>`
+    ).join('') + '</div>';
+    editor.querySelectorAll('[data-section]').forEach(button =>
+      button.addEventListener('click', () => selectTab(button.dataset.section))
+    );
+    if (job?.status === 'done' && job.downloadUrl) {
+      const link = document.createElement('a');
+      link.href = job.downloadUrl;
+      link.className = 'btn primary';
+      link.textContent = 'Baixar APK gerado';
+      editor.append(link);
+    }
+  }
+
   async function load() {
-    buildWatchToken += 1;
+    const loadToken = ++buildWatchToken;
     if (current === 'logs') return loadLogs();
     if (current === 'build') return loadBuild();
     $('#logs').parentElement.classList.add('hidden');
     $('#editor').classList.remove('hidden');
+    if (current === 'home') return loadOverview(buildWatchToken);
     try {
       if (current === 'app_configs') {
         if (editingThemeId) {
           const theme = await api(`/api/app-themes/${encodeURIComponent(editingThemeId)}`);
+          if (loadToken !== buildWatchToken) return;
           editingThemeName = theme.name;
           rows = theme.appConfigs || [];
           dirty = false;
           render();
         } else {
           const result = await api('/api/app-themes');
+          if (loadToken !== buildWatchToken) return;
           appThemes = result.themes || [];
           activeThemeId = result.activeId || null;
           rows = [];
@@ -249,14 +282,17 @@
       }
       if (current === 'configs') {
         const res = await Promise.allSettled([api('/api/categories'), api('/api/cdns')]);
+        if (loadToken !== buildWatchToken) return;
         if (res[0].status === 'fulfilled') categories = res[0].value.data || [];
         if (res[1].status === 'fulfilled') cdns = res[1].value.data || [];
       }
       const { data } = await api(`/api/${current}`);
+      if (loadToken !== buildWatchToken) return;
       rows = data;
       dirty = false;
       render();
     } catch (e) {
+      if (loadToken !== buildWatchToken) return;
       rows = [];
       $('#editor').innerHTML = emptyState('Não foi possível carregar', e.message, false);
       $('#count').textContent = '';
@@ -266,7 +302,9 @@
 
   async function loadLogs() {
     try {
+      const token = buildWatchToken;
       const { lines } = await api('/api/logs?n=300');
+      if (token !== buildWatchToken) return;
       $('#logs').textContent = (lines || []).join('\n') || '(sem logs)';
       $('#logs').scrollTop = $('#logs').scrollHeight;
       $('#editor').classList.add('hidden');
@@ -916,7 +954,7 @@
   }
 
   async function save() {
-    if (current === 'logs' || current === 'build') return false;
+    if (current === 'home' || current === 'logs' || current === 'build') return false;
     const invalidJson = $$('#editor [data-kind="json"]').find((el) => el.dataset.invalid === '1');
     if (invalidJson) {
       invalidJson.focus();
@@ -1493,7 +1531,11 @@
     $('#search').value = '';
     const isLogs = file === 'logs';
     const isBuild = file === 'build';
-    const isReadonly = isLogs || isBuild;
+    const isReadonly = isLogs || isBuild || file === 'home';
+    $('.search-wrap').classList.toggle('hidden', file === 'home');
+    const group = $('#tabs .active')?.closest('details');
+    if (group) group.open = true;
+    updateDirtyBar();
     $('#search').disabled = isReadonly;
     const isConfigs = file === 'configs';
     const isThemes = file === 'app_configs';
@@ -1550,6 +1592,14 @@
       })
     );
 
+    $('#logout').addEventListener('click', async () => {
+      if (dirty && !confirm('Sair e descartar alterações não salvas?')) return;
+      try {
+        await api('/api/auth/logout', { method: 'POST' });
+        dirty = false;
+        location.reload();
+      } catch (e) { toast(e.message, 'err'); }
+    });
     const menuToggle = $('#menuToggle');
     if (menuToggle) menuToggle.addEventListener('click', openSidebar);
     const overlay = $('#sidebarOverlay');
@@ -1721,10 +1771,11 @@
   async function boot() {
     bind();
     await Promise.all([loadSchema(), loadMeta()]);
-    selectTab('configs');
+    selectTab('home');
     loadStatus();
     setInterval(loadStatus, 15000);
   }
 
   boot();
 })();
+
