@@ -1210,6 +1210,14 @@
     $('#fMode').addEventListener('change', (ev) => {
       const next = ev.target.value;
       collectForm(editorDraft, true);
+      if (next === 'SSH_XHTTP') {
+        for (const group of ['server', 'proxy']) {
+          const field = schema.modes[next].groups.flatMap(([, fields]) => fields).find(f => f.k === group + '_port');
+          if (!Number(fieldValue(editorDraft, field))) setPath(editorDraft, field.paths[0], 80);
+        }
+        if (!fieldValue(editorDraft, { k: 'dns', paths: ['dns', 'dns_server.dns1'] }).length) editorDraft.dns = ['8.8.8.8', '8.8.4.4'];
+        if (!Number(editorDraft.udp_port)) editorDraft.udp_port = 7300;
+      }
       editorDraft.mode = next;
       editorDraft.type = next;
       renderEditor();
