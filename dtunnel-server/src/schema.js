@@ -47,6 +47,19 @@ const MODES = {
       ['Credenciais e Rede', [...AUTH_FIELDS, ...EXTRA_FIELDS]],
     ],
   },
+  SSH_XHTTP: {
+    label: 'SSH XHTTP',
+    hint: 'Perfil SSH via transporte XHTTP. Requer um cliente compatível.',
+    groups: [
+      ['Identificação', [...COMMON_BASE, EXTRA_FIELDS.find(f => f.k === 'icon'),
+        { k: 'check_user_url', l: 'URL Check User (opcional)', t: 'text' }]],
+      ['Parâmetros do modo', [...TLS_FIELDS,
+        ...SERVER_FIELDS.map(f => f.k === 'server_port' ? { ...f, h: '80' } : f),
+        ...PROXY_FIELDS.filter(f => f.k !== 'payload')]],
+      ['Credenciais e rede', [...EXTRA_FIELDS.filter(f => f.k === 'dns'),
+        ...AUTH_FIELDS.filter(f => f.k !== 'uuid'), EXTRA_FIELDS.find(f => f.k === 'udp_port')]],
+    ],
+  },
   SSL_PROXY: {
     label: 'SSH + SSL/TLS + Payload',
     hint: 'Conexão TLS/SNI combinada com payload HTTP/WebSocket.',
