@@ -129,6 +129,28 @@ const MODES = {
   },
 };
 
+const SSH_KEY = { k: 'ssh_fingerprint', l: 'Fingerprint SHA256 da chave do servidor SSH', t: 'text', h: 'SHA256:...' };
+const btunModes = [
+  ['SSH_BHTTP', 'SSH BHTTP', 'Use a porta do serviço BHTTP que encaminha para o SSH.'],
+  ['SSH_XHTTP', 'SSH XHTTP', 'Informe o Host HTTP do perfil, o proxy TLS e o SNI do certificado.'],
+  ['DTPROTO_TCP', 'DTPROTO · TCP', 'Use o servidor do protocolo BTUN. O SNI ativa TLS quando configurado.'],
+  ['DTPROTO_BHTTP', 'DTPROTO · BHTTP', 'Use a porta BHTTP que encaminha para o núcleo BTUN.'],
+  ['DTPROTO_XHTTP', 'DTPROTO · XHTTP', 'O proxy XHTTP deve encaminhar o Host HTTP ao núcleo BTUN.'],
+];
+for (const [mode, label, hint] of btunModes) {
+  const ssh = mode.startsWith('SSH_');
+  const xhttp = mode.endsWith('_XHTTP');
+  const tcp = mode === 'DTPROTO_TCP';
+  const groups = [['Identificação', COMMON_BASE], ['Servidor', xhttp
+    ? [{ ...SERVER_FIELDS[0], l: 'Host HTTP do perfil' }]
+    : SERVER_FIELDS]];
+  if (xhttp) groups.push(['Proxy XHTTP e TLS', [...PROXY_FIELDS.slice(0, 2), TLS_FIELDS[0]]]);
+  if (tcp) groups.push(['Proxy e TLS opcionais', [...PROXY_FIELDS, ...TLS_FIELDS]]);
+  groups.push(['Autenticação', [...AUTH_FIELDS.slice(0, 2), ...(ssh ? [SSH_KEY] : [])]]);
+  groups.push(['Rede e aparência', ssh ? EXTRA_FIELDS : EXTRA_FIELDS.filter(f => ['dns', 'icon'].includes(f.k))]);
+  MODES[mode] = { label, hint, groups };
+}
+
 module.exports = {
   defaultMode: 'SSH_PROXY',
   modes: MODES,

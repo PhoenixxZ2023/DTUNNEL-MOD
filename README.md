@@ -48,7 +48,7 @@ Painel LumeX/
 │   ├── src/                     # Backend gRPC/HTTP, autenticação, criptografia e builder
 │   └── templates/               # Modelos de ambiente (.env) e dados iniciais (JSON)
 └── lumex-apk-builder/                 # Ferramentas de patch e assinatura do APK Android
-    ├── apk/                     # Coloque aqui o APK base (LumeX-VPN-5.0.6.apk)
+    ├── apk/                     # Coloque aqui o APK base (LumeX-VPN-5.0.7.apk)
     ├── patch/patch_apk.py       # Patch de endpoint, Network Security Config, CA e chave pública ECDSA
     ├── sync_keys.sh             # Sincronização das chaves públicas da VPS via SCP
     └── build_apk.sh              # Descompilação, patch, zipalign e assinatura com apksigner
@@ -71,7 +71,7 @@ Painel LumeX/
 
 ### Opção 1: Direto pelo Painel Web (na própria VPS)
 1. Na instalação pelo menu (`lumex` → opção `01`), responda **`S`** para instalar o ambiente de Build APK.
-2. Envie o APK original para `/var/lib/lumex/apk-build/lumex-apk-builder/apk/LumeX-VPN-5.0.6.apk` (`chown lumex:lumex` no arquivo).
+2. Envie o APK original para `/var/lib/lumex/apk-build/lumex-apk-builder/apk/LumeX-VPN-5.0.7.apk` (`chown lumex:lumex` no arquivo).
 3. Preencha keystore (`.jks`), alias e **senha obrigatória** (`DT_APK_SIGNING_KEY_PASS`, sem valor padrão) em `/etc/lumex-apk-build.env` e reinicie o serviço.
 4. No painel web, acesse **Build APK** e clique em **Gerar APK agora**.
 
@@ -116,3 +116,11 @@ dados, certificados, configurações da VPS e bases APK. Ao concluir, informa o
 commit e o diretório do backup. Em caso de falha na troca ou na inicialização,
 tenta restaurar a versão anterior. Para testar uma branch, defina
 `LUMEX_REF` ao executar o atualizador.
+
+## Perfis BTUN no LumeX VPN 5.0.7
+
+Em Conexões, selecione SSH BHTTP, SSH XHTTP ou um dos transportes DTPROTO (TCP, BHTTP, XHTTP). Cadastre a conta no servidor de destino. O usuário pode informar suas credenciais no app. Nos perfis SSH, copie o fingerprint SHA256 da chave pública do sshd para o painel.
+
+Em XHTTP, configure o Host HTTP que o servidor encaminha ao destino, o endereço e a porta do proxy e o SNI do certificado. O serviço precisa oferecer XHTTP sobre TLS com HTTP/2. SSH XHTTP encaminha ao SSH e DTPROTO XHTTP encaminha ao núcleo BTUN. O transporte XHTTP do Xray/VLESS tem configuração própria.
+
+Na configuração dedicada de exemplo do servidor BTUN 1.0.44, DTPROTO recebe TCP em 7300, BHTTP em 7080 e XHTTP em 7443. Use as portas reais da sua instalação. O protocolo BTUN envia a autenticação no fluxo de transporte. Para proteger as credenciais em redes públicas, use XHTTP com TLS ou TCP com um terminador TLS e SNI correspondente. A instalação do painel não instala nem modifica esses serviços.

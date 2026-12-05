@@ -161,6 +161,7 @@ function toApiFormat(c) {
     udp_port: Number(c.udp_port || 7300),
     config_v2ray: c.config_v2ray || '',
     config_openvpn: c.config_openvpn || '',
+    ...(c.ssh_fingerprint ? { ssh_fingerprint: c.ssh_fingerprint } : {}),
     icon: c.icon || '',
   };
 }
