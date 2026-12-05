@@ -14,10 +14,10 @@ const { LoginLimiter, RateLimiter, peerIp } = require('./limits');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = process.env.DT_DATA_DIR || path.join(ROOT_DIR, 'data');
 const CERTS_DIR = process.env.DT_CERTS_DIR || path.join(ROOT_DIR, 'certs');
-const KEYS_DIR = process.env.DT_KEYS_DIR || '/var/lib/dtunnel/secure';
+const KEYS_DIR = process.env.DT_KEYS_DIR || '/var/lib/lumex/secure';
 const PROTOS_DIR = path.join(ROOT_DIR, 'protos');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
-const LOG_FILE = process.env.DT_LOG_FILE || '/var/log/dtunnel-server.log';
+const LOG_FILE = process.env.DT_LOG_FILE || '/var/log/lumex-server.log';
 
 const PUBLIC_HOST = process.env.DT_PUBLIC_HOST || '0.0.0.0';
 const GRPC_PORT = Number(process.env.DT_GRPC_PORT || 8443);
@@ -581,7 +581,7 @@ app.get('/api/build/:id/download', (req, res) => {
   if (!job || job.status !== 'done' || !fs.existsSync(job.apkPath)) {
     return res.status(404).json({ error: 'APK não disponível para download.' });
   }
-  res.download(job.apkPath, 'DTunnel_mod_signed.apk');
+  res.download(job.apkPath, 'LumeX-VPN.apk');
 });
 
 // Logs

@@ -1,4 +1,4 @@
-/* Painel DTunnel - edicao dos JSONs servidos via gRPC */
+/* Painel LumeX - edicao dos JSONs servidos via gRPC */
 (() => {
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
@@ -351,7 +351,7 @@
       const host = String(info.host || '').trim();
       const port = info.grpcPort || 8443;
       const syncCmd = `./sync_keys.sh ${host || 'SEU_IP'} root`;
-      const buildCmd = `./make_mod.sh ${host || 'SEU_IP'} ${port}`;
+      const buildCmd = `./build_apk.sh ${host || 'SEU_IP'} ${port}`;
       const ok = (v) => v
         ? '<span class="badge mode">OK</span>'
         : '<span class="badge inactive">ausente</span>';
@@ -401,7 +401,7 @@
 
           <article class="card build-card">
             <div class="build-head"><h3>Compilação manual opcional (PC)</h3></div>
-            <p class="build-hint">Se preferir compilar fora da VPS, use estes comandos na pasta <code>dtunnel-mod</code> com o SDK Android e as dependências instaladas:</p>
+            <p class="build-hint">Se preferir compilar fora da VPS, use estes comandos na pasta <code>lumex-apk-builder</code> com o SDK Android e as dependências instaladas:</p>
             <div class="cmd-block">
               <code id="cmdSync">${esc(syncCmd)}</code>
               <button class="btn ghost" type="button" data-copy="${esc(syncCmd)}">Copiar</button>
@@ -411,8 +411,8 @@
               <button class="btn ghost" type="button" data-copy="${esc(buildCmd)}">Copiar</button>
             </div>
             <div class="cmd-block">
-              <code>adb install -r dist/dt_patched_signed.apk</code>
-              <button class="btn ghost" type="button" data-copy="adb install -r dist/dt_patched_signed.apk">Copiar</button>
+              <code>adb install -r dist/LumeX-VPN.apk</code>
+              <button class="btn ghost" type="button" data-copy="adb install -r dist/LumeX-VPN.apk">Copiar</button>
             </div>
           </article>
 
@@ -490,7 +490,7 @@
           buildButton.disabled = true;
           buildButton.textContent = 'Iniciando…';
           if (progress) progress.textContent = `Solicitando compilação para ${host}:${port}…`;
-          if (log) log.textContent = 'Iniciando make_mod.sh…';
+          if (log) log.textContent = 'Iniciando build_apk.sh…';
           if (download) download.classList.add('hidden');
           try {
             const started = await api('/api/build', {
@@ -580,9 +580,9 @@
     const text = themeColor(p, ['APP_NATIVE_TEXT_COLOR', 'APP_NATIVE_MENU_ITEM_TITLE_COLOR'], '#f3f4f6');
     const logo = typeof p.APP_LOGO === 'string' && SAFE_IMAGE_SRC.test(p.APP_LOGO.trim())
       ? `<img class="theme-phone-logo" src="${esc(p.APP_LOGO.trim())}" alt="">`
-      : '<div class="theme-phone-logo-fallback">DT</div>';
+      : '<div class="theme-phone-logo-fallback"><img src="/lumex.svg" alt="" width="36" height="36"></div>';
     const hasHtml = !!themeLayoutHtml(theme);
-    return `<div class="theme-phone" style="--theme-phone-bg:${bg};--theme-phone-card:${card};--theme-phone-button:${button};--theme-phone-text:${text}"><div class="theme-phone-notch"></div><div class="theme-phone-status"><span>9:41</span><span>● ● ▰</span></div><div class="theme-phone-content">${logo}<div class="theme-phone-brand">DTunnel</div>${hasHtml ? '<iframe class="theme-phone-webview-frame" title="Prévia HTML do tema" sandbox=""></iframe>' : `<div class="theme-phone-panel"><div class="theme-phone-select">▤　Selecione uma configuração　⌄</div><div class="theme-phone-field">Usuário</div><div class="theme-phone-field">Senha　　◉</div><button type="button">Conectar</button><div class="theme-phone-status-card">Status da conexão</div></div>`}</div><div class="theme-phone-home"></div></div>`;
+    return `<div class="theme-phone" style="--theme-phone-bg:${bg};--theme-phone-card:${card};--theme-phone-button:${button};--theme-phone-text:${text}"><div class="theme-phone-notch"></div><div class="theme-phone-status"><span>9:41</span><span>● ● ▰</span></div><div class="theme-phone-content">${logo}<div class="theme-phone-brand">LumeX</div>${hasHtml ? '<iframe class="theme-phone-webview-frame" title="Prévia HTML do tema" sandbox=""></iframe>' : `<div class="theme-phone-panel"><div class="theme-phone-select">▤　Selecione uma configuração　⌄</div><div class="theme-phone-field">Usuário</div><div class="theme-phone-field">Senha　　◉</div><button type="button">Conectar</button><div class="theme-phone-status-card">Status da conexão</div></div>`}</div><div class="theme-phone-home"></div></div>`;
   }
 
   function renderAppThemes() {
@@ -695,7 +695,7 @@
       const blob = new Blob([JSON.stringify({ name: theme.name, appConfigs: theme.appConfigs }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `dtunnel-tema-${String(theme.name || 'tema').toLowerCase().replace(/[^a-z0-9-]+/g, '-')}.json`;
+      a.download = `lumex-tema-${String(theme.name || 'tema').toLowerCase().replace(/[^a-z0-9-]+/g, '-')}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
     } catch (e) { toast('Erro ao exportar tema: ' + e.message, 'err'); }
@@ -1424,12 +1424,12 @@
     }
     if (current !== 'configs') { toast('A exportação é só da aba Conexões', 'err'); return; }
     try {
-      const formato = confirm('OK = formato da API oficial do DTunnel (aninhado)\nCancelar = formato plano que o app usa') ? 'api' : 'app';
+      const formato = confirm('OK = formato da API de configurações (aninhado)\nCancelar = formato plano que o app usa') ? 'api' : 'app';
       const data = await api('/api/configs/export?formato=' + formato);
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `dtunnel-conexoes-${formato}.json`;
+      a.download = `lumex-conexoes-${formato}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
       toast(`Exportado: ${data.length} conexões (${formato})`, 'ok');

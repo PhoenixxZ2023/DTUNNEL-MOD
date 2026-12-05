@@ -14,8 +14,8 @@ fi
 mkdir -p "${CERTS_DIR}"
 echo "==> Sincronizando chaves públicas de ${SSH_USER}@${HOST}..."
 scp -o StrictHostKeyChecking=accept-new \
-  "${SSH_USER}@${HOST}:/opt/dtunnel-server/certs/ca.pem" \
-  "${SSH_USER}@${HOST}:/opt/dtunnel-server/certs/server_reply_key.json" \
+  "${SSH_USER}@${HOST}:/opt/lumex-server/certs/ca.pem" \
+  "${SSH_USER}@${HOST}:/opt/lumex-server/certs/server_reply_key.json" \
   "${CERTS_DIR}/"
 
 echo "==> Chaves sincronizadas com sucesso em ${CERTS_DIR}"

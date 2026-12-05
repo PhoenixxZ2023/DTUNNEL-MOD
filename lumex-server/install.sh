@@ -7,21 +7,21 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SERVICE_USER="dtunnel"
-STATE_DIR="/var/lib/dtunnel"
-APP_DIR="/opt/dtunnel-server"
+SERVICE_USER="lumex"
+STATE_DIR="/var/lib/lumex"
+APP_DIR="/opt/lumex-server"
 DATA_DIR="${APP_DIR}/data"
 CERTS_DIR="${APP_DIR}/certs"
 # Chaves usadas pelo serviço (server.key, chave de assinatura das respostas, keystore do APK).
 KEYS_DIR="${STATE_DIR}/secure"
 # A chave privada da CA fica SOMENTE com o root: o serviço nunca precisa dela.
-CA_KEY_DIR="/root/secure"
+CA_KEY_DIR="/root/lumex-secure"
 BUILD_ROOT="${STATE_DIR}/apk-build"
-LEGACY_KEYS_DIR="/root/secure"
-LEGACY_BUILD_ROOT="/root/apk-build"
-ENV_FILE="/etc/dtunnel-server.env"
-BUILD_ENV_FILE="/etc/dtunnel-apk-build.env"
-LOG_FILE="/var/log/dtunnel-server.log"
+LEGACY_KEYS_DIR="/root/lumex-secure"
+LEGACY_BUILD_ROOT="/root/lumex-apk-build"
+ENV_FILE="/etc/lumex-server.env"
+BUILD_ENV_FILE="/etc/lumex-apk-build.env"
+LOG_FILE="/var/log/lumex-server.log"
 
 PUBLIC_HOST="${1:-}"
 GRPC_PORT="${2:-8443}"
@@ -59,15 +59,15 @@ chmod 750 "${STATE_DIR}"
 chmod 700 "${KEYS_DIR}" "${CA_KEY_DIR}"
 
 # --- Migração de instalações antigas (rodavam como root em /root/...) ---------
-for f in server.key server_reply_key.pem dtunnel-signing.jks; do
+for f in server.key server_reply_key.pem lumex-signing.jks; do
   if [[ -f "${LEGACY_KEYS_DIR}/${f}" && ! -f "${KEYS_DIR}/${f}" ]]; then
     echo "==> Migrando ${f} para ${KEYS_DIR}..."
     mv "${LEGACY_KEYS_DIR}/${f}" "${KEYS_DIR}/${f}"
   fi
 done
-if [[ -d "${LEGACY_BUILD_ROOT}/dtunnel-mod" && ! -d "${BUILD_ROOT}/dtunnel-mod" ]]; then
+if [[ -d "${LEGACY_BUILD_ROOT}/lumex-apk-builder" && ! -d "${BUILD_ROOT}/lumex-apk-builder" ]]; then
   echo "==> Migrando ambiente de build APK para ${BUILD_ROOT}..."
-  mv "${LEGACY_BUILD_ROOT}/dtunnel-mod" "${BUILD_ROOT}/dtunnel-mod"
+  mv "${LEGACY_BUILD_ROOT}/lumex-apk-builder" "${BUILD_ROOT}/lumex-apk-builder"
 fi
 for envf in "${ENV_FILE}" "${BUILD_ENV_FILE}"; do
   if [[ -f "${envf}" ]]; then
@@ -117,7 +117,7 @@ if [[ ! -f "${CERTS_DIR}/ca.pem" || ! -f "${CERTS_DIR}/server.pem" ]]; then
     openssl genrsa -out "${CA_KEY_DIR}/ca.key" 4096 2>/dev/null
   fi
   openssl req -x509 -new -nodes -key "${CA_KEY_DIR}/ca.key" -sha256 -days 3650 \
-    -subj "/CN=DTunnel Root CA" -out "${CERTS_DIR}/ca.pem" 2>/dev/null
+    -subj "/CN=LumeX Root CA" -out "${CERTS_DIR}/ca.pem" 2>/dev/null
 
   openssl genrsa -out "${KEYS_DIR}/server.key" 2048 2>/dev/null
   openssl req -new -key "${KEYS_DIR}/server.key" -subj "/CN=${PUBLIC_HOST}" -out "${TMP_DIR}/server.csr" 2>/dev/null
@@ -174,9 +174,9 @@ elif ! grep -q '^DT_PANEL_BIND=' "${ENV_FILE}"; then
 fi
 
 if [[ ! -f "${BUILD_ENV_FILE}" ]]; then
-  cp "${SCRIPT_DIR}/templates/dtunnel-apk-build.env.example" "${BUILD_ENV_FILE}"
+  cp "${SCRIPT_DIR}/templates/lumex-apk-build.env.example" "${BUILD_ENV_FILE}"
 fi
-# root:dtunnel 640 -> o painel (usuário dtunnel) consegue rodar o make_mod.sh sem ser root.
+# root:lumex 640 -> o painel (usuário lumex) consegue rodar o build_apk.sh sem ser root.
 chown root:"${SERVICE_USER}" "${BUILD_ENV_FILE}"
 chmod 640 "${BUILD_ENV_FILE}"
 
@@ -190,7 +190,7 @@ touch "${LOG_FILE}"
 chown root:"${SERVICE_USER}" "${LOG_FILE}"
 chmod 640 "${LOG_FILE}"
 
-cat > /etc/logrotate.d/dtunnel-server <<EOF
+cat > /etc/logrotate.d/lumex-server <<EOF
 ${LOG_FILE} {
     weekly
     rotate 4
@@ -203,9 +203,9 @@ ${LOG_FILE} {
 }
 EOF
 
-cat > /etc/systemd/system/dtunnel-server.service <<EOF
+cat > /etc/systemd/system/lumex-server.service <<EOF
 [Unit]
-Description=DTunnel gRPC & Admin Panel Server
+Description=LumeX gRPC & Admin Panel Server
 After=network-online.target
 Wants=network-online.target
 
@@ -244,17 +244,17 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-if [[ ${DTUNNEL_MULTIPORT:-0} == 1 || -f /etc/dtunnel-multiport.interface ]]; then
+if [[ ${LUMEX_MULTIPORT:-0} == 1 || -f /etc/lumex-multiport.interface ]]; then
   bash "$SCRIPT_DIR/multiport.sh" install
 fi
-systemctl enable dtunnel-server
-systemctl restart dtunnel-server
+systemctl enable lumex-server
+systemctl restart lumex-server
 
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 echo ""
 echo "======================================================"
-echo " DTunnel Server instalado com sucesso!"
+echo " LumeX Server instalado com sucesso!"
 echo " Painel Web : http://${DT_PUBLIC_HOST}:${DT_PANEL_PORT}"
 echo " Usuário    : ${DT_PANEL_USER:-admin}"
 if [[ -f "${DATA_DIR}/.panel_auth.json" ]]; then
@@ -264,5 +264,5 @@ else
 fi
 echo " gRPC       : ${DT_PUBLIC_HOST}:${DT_GRPC_PORT} (TLS=${DT_TLS})"
 echo " Serviço    : usuário '${SERVICE_USER}' (sem root)"
-echo " AVISO      : o painel usa HTTP puro. Configure domínio + SSL no menu (dtunnel > 05)."
+echo " AVISO      : o painel usa HTTP puro. Configure domínio + SSL no menu (lumex > 05)."
 echo "======================================================"

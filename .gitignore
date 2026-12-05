@@ -5,8 +5,8 @@ node_modules/
 *.keystore
 *.env
 !*.env.example
-dtunnel-server/data/*.bak
-dtunnel-mod/work/
-dtunnel-mod/dist/
-dtunnel-mod/certs/
-dtunnel-mod/apk/*.apk
+lumex-server/data/*.bak
+lumex-apk-builder/work/
+lumex-apk-builder/dist/
+lumex-apk-builder/certs/
+lumex-apk-builder/apk/*.apk

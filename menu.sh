@@ -18,33 +18,33 @@ R="\e[1;91m"   # VERMELHO BRILHANTE NEGRITO (STATUS PARADO / ERRO)
 NC="\e[0m"
 
 # ==============================================================================
-# CAMINHOS DO PROJETO DTUNNEL-MOD
+# CAMINHOS DO PROJETO LUMEX
 # ==============================================================================
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_DIR="/opt/dtunnel-repo"
-APP_DIR="/opt/dtunnel-server"
-ENV_FILE="/etc/dtunnel-server.env"
-BUILD_ENV_FILE="/etc/dtunnel-apk-build.env"
+REPO_DIR="/opt/lumex-repo"
+APP_DIR="/opt/lumex-server"
+ENV_FILE="/etc/lumex-server.env"
+BUILD_ENV_FILE="/etc/lumex-apk-build.env"
 CERTS_DIR="${APP_DIR}/certs"
 DATA_DIR="${APP_DIR}/data"
-SERVICE_USER="dtunnel"
-# Chaves do serviço (server.key etc.). Instalações antigas ainda podem tê-las em /root/secure
+SERVICE_USER="lumex"
+# Chaves do serviço (server.key etc.). Instalações antigas ainda podem tê-las em /root/lumex-secure
 # até rodar a reinstalação (opção 01), que migra tudo.
-KEYS_DIR="/var/lib/dtunnel/secure"
-LEGACY_KEYS_DIR="/root/secure"
+KEYS_DIR="/var/lib/lumex/secure"
+LEGACY_KEYS_DIR="/root/lumex-secure"
 # Chave privada da CA: fica apenas com o root.
-CA_KEY_DIR="/root/secure"
-NGINX_SITE="/etc/nginx/sites-available/dtunnel-panel"
-LOG_FILE="/var/log/dtunnel-server.log"
+CA_KEY_DIR="/root/lumex-secure"
+NGINX_SITE="/etc/nginx/sites-available/lumex-panel"
+LOG_FILE="/var/log/lumex-server.log"
 
-# REGISTRA ATALHO GLOBAL 'dtunnel' NO SISTEMA
+# REGISTRA ATALHO GLOBAL 'lumex' NO SISTEMA
 if [[ -f "${SCRIPT_DIR}/menu.sh" && "${SCRIPT_DIR}" != "/usr/local/bin" ]]; then
   mkdir -p "${REPO_DIR}"
   if [[ "${SCRIPT_DIR}" != "${REPO_DIR}" ]]; then
     cp -rf "${SCRIPT_DIR}/." "${REPO_DIR}/"
   fi
   chmod +x "${REPO_DIR}/menu.sh"
-  ln -sf "${REPO_DIR}/menu.sh" /usr/local/bin/dtunnel
+  ln -sf "${REPO_DIR}/menu.sh" /usr/local/bin/lumex
 fi
 
 # ==============================================================================
@@ -137,7 +137,7 @@ set_env_var() {
 }
 
 get_status_label() {
-  if systemctl is-active --quiet dtunnel-server 2>/dev/null; then
+  if systemctl is-active --quiet lumex-server 2>/dev/null; then
     echo -e "${G}ONLINE${NC}"
   elif [[ -d "${APP_DIR}" ]]; then
     echo -e "${R}PARADO${NC}"
@@ -146,10 +146,10 @@ get_status_label() {
   fi
 }
 
-NGINX_HTTPS_SITE="/etc/nginx/sites-available/dtunnel-panel-https"
+NGINX_HTTPS_SITE="/etc/nginx/sites-available/lumex-panel-https"
 
 get_nginx_label() {
-  if [[ -f /etc/nginx/sites-enabled/dtunnel-panel || -f /etc/nginx/sites-enabled/dtunnel-panel-https ]] && systemctl is-active --quiet nginx 2>/dev/null; then
+  if [[ -f /etc/nginx/sites-enabled/lumex-panel || -f /etc/nginx/sites-enabled/lumex-panel-https ]] && systemctl is-active --quiet nginx 2>/dev/null; then
     echo -e "${G}ATIVO${NC}"
   else
     echo -e "${Y}INATIVO${NC}"
@@ -202,7 +202,7 @@ server_key_path() {
 install_panel() {
   clear
   box_top
-  box_center "${C}INSTALAR / REINSTALAR PAINEL DTUNNEL-MOD"
+  box_center "${C}INSTALAR / REINSTALAR PAINEL LUMEX"
   box_bottom
   echo ""
 
@@ -225,9 +225,9 @@ install_panel() {
   echo -en "${NC}"
 
   local repo_base="${SCRIPT_DIR}"
-  [[ -d "${REPO_DIR}/dtunnel-server" ]] && repo_base="${REPO_DIR}"
+  [[ -d "${REPO_DIR}/lumex-server" ]] && repo_base="${REPO_DIR}"
 
-  if [[ ! -f "${repo_base}/dtunnel-server/install.sh" ]]; then
+  if [[ ! -f "${repo_base}/lumex-server/install.sh" ]]; then
     echo -e "${R}ERRO: ARQUIVOS DO INSTALADOR NÃO ENCONTRADOS EM ${W}${repo_base}${R}.${NC}"
     pause
     return
@@ -235,17 +235,17 @@ install_panel() {
 
   echo ""
   local multiport_answer
-  local -x DTUNNEL_MULTIPORT=${DTUNNEL_MULTIPORT:-0}
-  if ! ufw_active && [[ ! -f /etc/dtunnel-multiport.interface ]]; then
+  local -x LUMEX_MULTIPORT=${LUMEX_MULTIPORT:-0}
+  if ! ufw_active && [[ ! -f /etc/lumex-multiport.interface ]]; then
     read -rp "Liberar TCP 80,81,443,2053,2083,2087,2096,8080,8081,8443,8888 para qualquer IPv4 após reiniciar? [s/N] " multiport_answer
-    if [[ ${multiport_answer,,} == s ]]; then DTUNNEL_MULTIPORT=1; fi
+    if [[ ${multiport_answer,,} == s ]]; then LUMEX_MULTIPORT=1; fi
   fi
   if [[ "${with_apk,,}" == "s" && -f "${repo_base}/install-all.sh" ]]; then
     chmod +x "${repo_base}/install-all.sh"
     "${repo_base}/install-all.sh" "${host}" "${grpc_port}" "${panel_port}"
   else
-    chmod +x "${repo_base}/dtunnel-server/install.sh"
-    "${repo_base}/dtunnel-server/install.sh" "${host}" "${grpc_port}" "${panel_port}"
+    chmod +x "${repo_base}/lumex-server/install.sh"
+    "${repo_base}/lumex-server/install.sh" "${host}" "${grpc_port}" "${panel_port}"
   fi
 
   if ufw_active; then
@@ -263,13 +263,13 @@ install_panel() {
 service_action() {
   local action="$1"
   local label="$2"
-  if [[ ! -f /etc/systemd/system/dtunnel-server.service ]]; then
-    echo -e "${R}O SERVIÇO DTUNNEL-SERVER AINDA NÃO ESTÁ INSTALADO.${NC}"
+  if [[ ! -f /etc/systemd/system/lumex-server.service ]]; then
+    echo -e "${R}O SERVIÇO LUMEX-SERVER AINDA NÃO ESTÁ INSTALADO.${NC}"
     pause
     return
   fi
-  echo -e "${C}==> ${label} SERVIÇO DTUNNEL-SERVER...${NC}"
-  systemctl "${action}" dtunnel-server
+  echo -e "${C}==> ${label} SERVIÇO LUMEX-SERVER...${NC}"
+  systemctl "${action}" lumex-server
   sleep 1
   echo -e "${C}STATUS ATUAL: $(get_status_label)"
   pause
@@ -305,7 +305,7 @@ change_proxy_port() (
     return 1
   fi
   if [[ "$port" == "$DT_GRPC_PORT" || "$port" == "$DT_PANEL_PORT" ]]; then
-    echo "Porta reservada pelo serviço DTunnel."
+    echo "Porta reservada pelo serviço LumeX."
     return 1
   fi
   busy=$(ss -H -ltn "sport = :$port") || return 1
@@ -464,7 +464,7 @@ configure_panel_https() (
   read -rp "PORTA HTTPS [$port]: " selected || return 1
   port=${selected:-$port}
   if [[ ! "$port" =~ ^(443|2053|2083|2087|2096|8443)$ || "$port" == "$DT_PANEL_PORT" || "$port" == "$DT_GRPC_PORT" ]]; then
-    echo "Porta incompatível ou reservada pelo serviço DTunnel."
+    echo "Porta incompatível ou reservada pelo serviço LumeX."
     return 1
   fi
   listener=$(ss -H -ltnp "sport = :$port") || return 1
@@ -491,12 +491,12 @@ configure_panel_https() (
     1)
       apt-get install -y nginx certbot python3-certbot-nginx || return 1
       auth_args=(--authenticator nginx)
-      cert_name="dtunnel-panel-http-${domain}"
+      cert_name="lumex-panel-http-${domain}"
       if ufw_active; then ufw allow 80/tcp || return 1; fi
       ;;
     2)
       apt-get install -y nginx openssl || return 1
-      local private_dir="/etc/nginx/ssl/dtunnel-panel"
+      local private_dir="/etc/nginx/ssl/lumex-panel"
       install -d -m 700 "$private_dir" || return 1
       cert_dir=$(mktemp -d "${private_dir}/${domain}.XXXXXX") || return 1
       (umask 077; openssl req -x509 -nodes -newkey rsa:2048 -sha256 -days 365 \
@@ -506,7 +506,7 @@ configure_panel_https() (
       ;;
     3)
       apt-get install -y nginx certbot python3-certbot-dns-cloudflare || return 1
-      credentials="/etc/letsencrypt/dtunnel-dns-${domain}.ini"
+      credentials="/etc/letsencrypt/lumex-dns-${domain}.ini"
       if [[ ! -s "$credentials" ]]; then
         read -rsp "Token Cloudflare com permissão DNS Edit para a zona: " token
         echo
@@ -516,7 +516,7 @@ configure_panel_https() (
       fi
       chmod 600 "$credentials" || return 1
       auth_args=(--dns-cloudflare --dns-cloudflare-credentials "$credentials")
-      cert_name="dtunnel-panel-${domain}"
+      cert_name="lumex-panel-${domain}"
       ;;
   esac
   if [[ "$mode" != 2 ]]; then
@@ -529,7 +529,7 @@ configure_panel_https() (
     }
     cert_dir="/etc/letsencrypt/live/$cert_name"
   fi
-  enabled="/etc/nginx/sites-enabled/dtunnel-panel-https"
+  enabled="/etc/nginx/sites-enabled/lumex-panel-https"
   candidate=$(mktemp) || return 1
   backup=$(mktemp) || { rm -f "$candidate"; return 1; }
   trap 'rm -f "$candidate" "$backup"' EXIT
@@ -628,10 +628,10 @@ configure_domain() (
     openssl verify -CAfile "$CERTS_DIR/ca.pem" "$tmp/new.pem" || return 1
     chmod 644 "$tmp/new.pem" && mv -f "$tmp/new.pem" "$CERTS_DIR/server.pem" || return 1
   fi
-  if ! set_env_var DT_PUBLIC_HOST "$host" || ! systemctl restart dtunnel-server; then
+  if ! set_env_var DT_PUBLIC_HOST "$host" || ! systemctl restart lumex-server; then
     cp -p "$tmp/env" "$ENV_FILE" || return 1
     if [[ -f "$tmp/old.pem" ]]; then mv -f "$tmp/old.pem" "$CERTS_DIR/server.pem" || return 1; fi
-    systemctl restart dtunnel-server || return 1
+    systemctl restart lumex-server || return 1
     echo "Falha na alteração. Host anterior restaurado."; pause; return
   fi
   echo "Destino para as próximas builds: $host:$DT_GRPC_PORT"
@@ -685,7 +685,7 @@ change_panel_port() {
     ufw allow "${new_port}/tcp" >/dev/null 2>&1 || true
   fi
 
-  systemctl restart dtunnel-server 2>/dev/null || true
+  systemctl restart lumex-server 2>/dev/null || true
   echo -e "${G}PORTA DO PAINEL ALTERADA PARA ${W}${new_port}${G} COM SUCESSO!${NC}"
   if panel_is_private; then
     echo -e "${C}ACESSO: ${W}$(panel_url)${C}${NC}"
@@ -733,7 +733,7 @@ change_grpc_port() {
     ufw allow "${new_grpc}/tcp" >/dev/null 2>&1 || true
   fi
 
-  systemctl restart dtunnel-server 2>/dev/null || true
+  systemctl restart lumex-server 2>/dev/null || true
   echo -e "${G}PORTA GRPC ALTERADA PARA ${W}${new_grpc}${G} COM SUCESSO!${NC}"
   echo -e "${Y}LEMBRETE: GERE UM NOVO APK APONTANDO PARA A PORTA ${W}${new_grpc}${Y}.${NC}"
   pause
@@ -785,7 +785,7 @@ reset_panel_password() {
   new_pass="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 16)"
   rm -f "${DATA_DIR}/.panel_auth.json"
   set_env_var "DT_PANEL_PASS" "${new_pass}"
-  systemctl restart dtunnel-server 2>/dev/null || true
+  systemctl restart lumex-server 2>/dev/null || true
 
   echo -e "${G}SENHA REDEFINIDA!${NC}"
   echo -e "${C}USUÁRIO : ${W}${DT_PANEL_USER}${NC}"
@@ -797,11 +797,11 @@ reset_panel_password() {
 uninstall_panel() {
   clear
   box_top
-  box_center "${R}DESINSTALAR PAINEL E SERVIDOR DTUNNEL-MOD"
+  box_center "${R}DESINSTALAR PAINEL E SERVIDOR LUMEX"
   box_bottom
   echo ""
 
-  read -rp "$(echo -e "${Y}CONFIRMA A DESINSTALAÇÃO DO DTUNNEL-SERVER? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" confirm
+  read -rp "$(echo -e "${Y}CONFIRMA A DESINSTALAÇÃO DO LUMEX-SERVER? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" confirm
   echo -en "${NC}"
   if [[ "${confirm,,}" != "s" ]]; then
     return
@@ -810,12 +810,12 @@ uninstall_panel() {
   read -rp "$(echo -e "${C}APAGAR TAMBÉM BANCO JSON, TEMAS E CERTIFICADOS? ${Y}(${W}S${Y}/${W}N${Y})${C}: ${W}")" wipe_data
   echo -en "${NC}"
 
-  systemctl stop dtunnel-server 2>/dev/null || true
-  systemctl disable dtunnel-server 2>/dev/null || true
-  rm -f /etc/systemd/system/dtunnel-server.service
+  systemctl stop lumex-server 2>/dev/null || true
+  systemctl disable lumex-server 2>/dev/null || true
+  rm -f /etc/systemd/system/lumex-server.service
   systemctl daemon-reload
 
-  rm -f "${NGINX_SITE}" /etc/nginx/sites-enabled/dtunnel-panel "$NGINX_HTTPS_SITE" /etc/nginx/sites-enabled/dtunnel-panel-https
+  rm -f "${NGINX_SITE}" /etc/nginx/sites-enabled/lumex-panel "$NGINX_HTTPS_SITE" /etc/nginx/sites-enabled/lumex-panel-https
   systemctl reload nginx 2>/dev/null || true
 
   if [[ "${wipe_data,,}" == "s" ]]; then
@@ -827,11 +827,11 @@ uninstall_panel() {
     echo -e "${G}SERVIÇO REMOVIDO. DADOS EM ${W}${APP_DIR}/data${G} E CHAVES EM ${W}${KEYS_DIR}${G} MANTIDOS.${NC}"
   fi
 
-  if [[ -f /etc/dtunnel-multiport.interface ]]; then
-    bash "$REPO_DIR/dtunnel-server/multiport.sh" uninstall || return 1
+  if [[ -f /etc/lumex-multiport.interface ]]; then
+    bash "$REPO_DIR/lumex-server/multiport.sh" uninstall || return 1
   fi
-  rm -f /etc/logrotate.d/dtunnel-server
-  rm -f /usr/local/bin/dtunnel
+  rm -f /etc/logrotate.d/lumex-server
+  rm -f /usr/local/bin/lumex
   rm -rf "${REPO_DIR}"
   pause
 }
@@ -843,7 +843,7 @@ while true; do
   load_env
   clear
   box_top
-  box_center "${C}DTUNNEL-MOD • GERENCIADOR OFICIAL DE SERVIDOR"
+  box_center "${C}LUMEX • GERENCIADOR OFICIAL DE SERVIDOR"
   box_sep
   box_line "${C}STATUS : $(get_status_label)   ${C}│ NGINX : $(get_nginx_label)   ${C}│ RAM: ${W}$(get_ram_usage)"
   box_line "${C}HOST   : ${W}${DT_PUBLIC_HOST}"
