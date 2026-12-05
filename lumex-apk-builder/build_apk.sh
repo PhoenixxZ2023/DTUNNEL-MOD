@@ -48,6 +48,7 @@ base_sha=${base_sha%% *}
 centralizado_sha=c1316d5125ad6edec821d3434504eb1555d04dddb50a031fa8da264f7ef8ee72
 version_label=""
 case "$base_sha" in
+  d88e19bef5cb0589af72263464b0e27b55efa585063400f112be0bc8505017ec) version_label="VPN 5.0.7 BTUN" ;;
   af7159de57ff47af7670769caba570a6585ebbadd8ce78ffa4bb5f76efdd8e84) version_label="VPN 5.0.6" ;;
   00207eb0ec16e1b280b48e496ad9ca3b9c2c3e42153d482f18b9cd074ec60dea) version_label="VPN 5.0.5" ;;
   "$centralizado_sha") version_label="5.0.2 centralizado" ;;
