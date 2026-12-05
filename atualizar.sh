@@ -4,8 +4,8 @@ set -euo pipefail
 repo=/opt/lumex-repo
 app=/opt/lumex-server
 unit=lumex-server
-url=https://github.com/PhoenixxZ2023/DTUNNEL-MOD.git
-ref=${LUMEX_REF:-feat/lumex-vpn}
+url=https://github.com/PhoenixxZ2023/PAINEL-LumeX.git
+ref=${LUMEX_REF:-main}
 [[ -f "$app/src/server.js" ]] || { echo "Instale o painel pela opção 01 antes de atualizar."; exit 1; }
 exec 9>/run/lock/lumex-update.lock
 flock -n 9 || { echo "Já existe uma atualização em andamento."; exit 1; }

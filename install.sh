@@ -19,11 +19,11 @@ if [[ -f "${local_dir}/menu.sh" && -f "${local_dir}/lumex-server/install.sh" ]];
   exec bash "${local_dir}/menu.sh"
 fi
 
-REPO_URL="https://github.com/PhoenixxZ2023/DTUNNEL-MOD.git"
+REPO_URL="https://github.com/PhoenixxZ2023/PAINEL-LumeX.git"
 REPO_DIR="/opt/lumex-repo"
 # Versão a instalar: branch, tag ou hash de commit. Para máxima segurança, fixe um commit
 # que você revisou:  LUMEX_REF=<hash> bash lumex-install.sh
-REPO_REF="${LUMEX_REF:-feat/lumex-vpn}"
+REPO_REF="${LUMEX_REF:-main}"
 
 echo -e "${C}==> PREPARANDO AMBIENTE LUMEX...${NC}"
 export DEBIAN_FRONTEND=noninteractive
