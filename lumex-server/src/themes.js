@@ -19,6 +19,28 @@ const PREVIEW_KEYS = new Set([
   'APP_WEB_VIEW',
 ]);
 
+const linkKeys = ['APP_HOME_URL', 'APP_TERMS_URL'];
+
+function withLinkFields(rows) {
+  const missing = linkKeys.filter(key => !rows.some(row => row?.name === key));
+  return [...rows, ...missing.map(name => ({ name, type: 'STRING', value: '' }))];
+}
+
+function validateLinks(rows) {
+  for (const row of rows) {
+    if (!linkKeys.includes(row?.name)) continue;
+    const text = String(row.value ?? '').trim();
+    if (!text) { row.value = ''; continue; }
+    let url;
+    try { url = new URL(text); } catch (_) {}
+    if (!/^https?:\/\//i.test(text) || !url || !url.hostname || url.username || url.password || /[\\\s]/.test(text)) {
+      throw new Error('Informe uma URL completa http:// ou https:// sem credenciais, ou deixe o campo vazio.');
+    }
+    row.value = url.href;
+  }
+  return rows;
+}
+
 class ThemeStore {
   constructor({ dataDir, templateAppConfigsFile }) {
     this.dataDir = dataDir;
@@ -114,6 +136,7 @@ class ThemeStore {
     if (!theme) return null;
     return {
       ...theme,
+      appConfigs: withLinkFields(theme.appConfigs || []),
       active: theme.id === store.activeId,
       preview: this._buildPreview(theme.appConfigs),
     };
@@ -145,7 +168,7 @@ class ThemeStore {
       id,
       name: cleanName,
       updatedAt: new Date().toISOString(),
-      appConfigs: baseConfigs,
+      appConfigs: validateLinks(baseConfigs),
     };
     store.themes.push(created);
     this._saveStore(store);
@@ -161,7 +184,7 @@ class ThemeStore {
       theme.name = name.trim();
     }
     if (Array.isArray(appConfigs)) {
-      theme.appConfigs = appConfigs;
+      theme.appConfigs = validateLinks(appConfigs);
     }
     theme.updatedAt = new Date().toISOString();
     this._saveStore(store);
