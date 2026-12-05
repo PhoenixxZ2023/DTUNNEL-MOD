@@ -2,14 +2,14 @@
 
 Servidor gRPC completo, Painel Administrativo Web, Gerenciador CLI interativo e automação de patch/assinatura de APK para o cliente nativo **LumeX**.
 
-Repositório oficial: [`PhoenixxZ2023/DTUNNEL-MOD`](https://github.com/PhoenixxZ2023/DTUNNEL-MOD)
+Repositório oficial: [`PhoenixxZ2023/PAINEL-LumeX`](https://github.com/PhoenixxZ2023/PAINEL-LumeX)
 
 ---
 
 ## Instalação 
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/DTUNNEL-MOD/feat/lumex-vpn/install.sh -o /tmp/lumex-install.sh && bash /tmp/lumex-install.sh
+curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/PAINEL-LumeX/main/install.sh -o /tmp/lumex-install.sh && bash /tmp/lumex-install.sh
 ```
 
 Escolha a opção 01. O menu copia os arquivos locais para /opt/lumex-repo.
@@ -21,7 +21,7 @@ e informe a referência:
 
 ```bash
 REF=<hash-do-commit>
-curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/DTUNNEL-MOD/$REF/install.sh -o /tmp/lumex-install.sh \
+curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/PAINEL-LumeX/$REF/install.sh -o /tmp/lumex-install.sh \
   && LUMEX_REF=$REF bash /tmp/lumex-install.sh
 ```
 
@@ -104,11 +104,11 @@ O painel usa sua própria conta de serviço, diretórios, credenciais e certific
 ### Atualizar uma VPS já instalada
 
 No gerenciador, use **13 — Atualizar gerenciador, painel e compilador**.
-A atualização usa a branch `feat/lumex-vpn`. O comando abaixo oferece o mesmo fluxo
+A atualização usa a branch `main`. O comando abaixo oferece o mesmo fluxo
 quando o menu instalado é anterior à opção 13. Execute como root.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/DTUNNEL-MOD/feat/lumex-vpn/atualizar.sh -o /tmp/lumex-atualizar.sh && bash /tmp/lumex-atualizar.sh
+curl -fsSL https://raw.githubusercontent.com/PhoenixxZ2023/PAINEL-LumeX/main/atualizar.sh -o /tmp/lumex-atualizar.sh && bash /tmp/lumex-atualizar.sh
 ```
 
 O serviço ativo faz uma breve pausa durante a troca. A atualização preserva
