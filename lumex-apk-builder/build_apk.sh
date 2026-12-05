@@ -2,25 +2,25 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Quando chamado pelo painel (usuário "dtunnel"), as variáveis DT_APK_* já vêm no ambiente.
-# O arquivo só é lido se o usuário atual tiver permissão (root ou grupo dtunnel).
-if [[ -r /etc/dtunnel-apk-build.env ]]; then
+# Quando chamado pelo painel (usuário "lumex"), as variáveis DT_APK_* já vêm no ambiente.
+# O arquivo só é lido se o usuário atual tiver permissão (root ou grupo lumex).
+if [[ -r /etc/lumex-apk-build.env ]]; then
   set -a
   # shellcheck disable=SC1091
-  source /etc/dtunnel-apk-build.env
+  source /etc/lumex-apk-build.env
   set +a
 fi
 
 HOST="${1:-${DT_PUBLIC_HOST:-}}"
 PORT="${2:-${DT_GRPC_PORT:-8443}}"
-ORIG_APK="${3:-${DT_APK_ORIG:-${SCRIPT_DIR}/apk/DTunnel_5.0.0.apk}}"
+ORIG_APK="${3:-${DT_APK_ORIG:-${SCRIPT_DIR}/apk/LumeX-VPN-5.0.5.apk}}"
 CERTS_DIR="${SCRIPT_DIR}/certs"
 WORK_DIR="${SCRIPT_DIR}/work"
 DIST_DIR="${SCRIPT_DIR}/dist"
 OUT_ALIGNED="${WORK_DIR}/dt_patched_aligned.apk"
-OUT_SIGNED="${DIST_DIR}/dt_patched_signed.apk"
+OUT_SIGNED="${DIST_DIR}/LumeX-VPN.apk"
 
-KEYSTORE="${DT_APK_SIGNING_KEY:-/var/lib/dtunnel/secure/dtunnel-signing.jks}"
+KEYSTORE="${DT_APK_SIGNING_KEY:-/var/lib/lumex/secure/lumex-signing.jks}"
 KEY_ALIAS="${DT_APK_SIGNING_KEY_ALIAS:-dt}"
 KEY_PASS="${DT_APK_SIGNING_KEY_PASS:-}"
 # A senha é repassada às ferramentas por variável de ambiente (env:), nunca na linha de
@@ -48,12 +48,13 @@ base_sha=${base_sha%% *}
 centralizado_sha=c1316d5125ad6edec821d3434504eb1555d04dddb50a031fa8da264f7ef8ee72
 version_label=""
 case "$base_sha" in
+  00207eb0ec16e1b280b48e496ad9ca3b9c2c3e42153d482f18b9cd074ec60dea) version_label="VPN 5.0.5" ;;
   "$centralizado_sha") version_label="5.0.2 centralizado" ;;
   8587cbd80fdbdd4cdb13c23bf2e652abb78746943fa11086cd16f96957181303) version_label="5.0.3 temas" ;;
   e7e34062a33e318a69886b0ce26f8ed114e72aad62f65f6dd3926f4284bca8e2) version_label="5.0.4 tema padrão" ;;
   83031a6650ca53fc197e5a73a6dd1c07b1d6783b395f95e4acef71ef835feba3) version_label="5.0.5 tema padrão" ;;
 esac
-if [[ -n "${3:-}" && "$ORIG_APK" != "${DT_APK_ORIG:-${SCRIPT_DIR}/apk/DTunnel_5.0.0.apk}" && -z "$version_label" ]]; then
+if [[ -n "${3:-}" && "$ORIG_APK" != "${DT_APK_ORIG:-${SCRIPT_DIR}/apk/LumeX-VPN-5.0.5.apk}" && -z "$version_label" ]]; then
   echo "Base automática sem SHA-256 reconhecido. Confira se o upload terminou e atualize o compilador para esta versão." >&2
   exit 1
 fi
@@ -78,17 +79,17 @@ if [[ ! -f "${KEYSTORE}" ]]; then
   keytool -genkeypair -v -keystore "${KEYSTORE}" -alias "${KEY_ALIAS}" \
     -keyalg RSA -keysize 2048 -validity 10000 \
     -storepass:env DT_APK_SIGNING_KEY_PASS -keypass:env DT_APK_SIGNING_KEY_PASS \
-    -dname "CN=DTunnel Mod, OU=Mobile, O=DTunnel, L=BR, ST=SP, C=BR"
+    -dname "CN=LumeX, OU=Mobile, O=LumeX, L=BR, ST=SP, C=BR"
   chmod 600 "${KEYSTORE}"
 elif [[ -z "${KEY_PASS}" ]]; then
   # Não existe mais senha padrão embutida no script. Keystores criadas por versões antigas
-  # usavam "dtunnel2026": informe-a (ou troque-a com keytool -storepasswd) em DT_APK_SIGNING_KEY_PASS.
-  echo "Erro: defina DT_APK_SIGNING_KEY_PASS em /etc/dtunnel-apk-build.env para usar a keystore ${KEYSTORE}." >&2
+  # usavam "lumex2026": informe-a (ou troque-a com keytool -storepasswd) em DT_APK_SIGNING_KEY_PASS.
+  echo "Erro: defina DT_APK_SIGNING_KEY_PASS em /etc/lumex-apk-build.env para usar a keystore ${KEYSTORE}." >&2
   exit 1
 fi
 
 if [[ -n "$version_label" ]]; then
-  echo "==> Preparando DTunnel ${version_label} para ${HOST}:${PORT}..."
+  echo "==> Preparando LumeX ${version_label} para ${HOST}:${PORT}..."
   mkdir -p "${DIST_DIR}"
   temp=$(mktemp -d "${DIST_DIR}/.build-502.XXXXXXXX")
   trap 'rm -rf -- "$temp"' EXIT

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export LC_ALL=C
-plugin=/usr/share/netfilter-persistent/plugins.d/90-dtunnel-multiport
-iface_file=/etc/dtunnel-multiport.interface
+plugin=/usr/share/netfilter-persistent/plugins.d/90-lumex-multiport
+iface_file=/etc/lumex-multiport.interface
 ports=80,81,443,2053,2083,2087,2096,8080,8081,8443,8888
 
 # netfilter-persistent calls every plugin on save/flush/stop as well.
@@ -30,7 +30,7 @@ case ${1:-install} in
   start|restart|reload|force-reload|remove)
     [[ -f $iface_file ]] || exit 0
     iface=$(cat "$iface_file")
-    rule=(-i "$iface" -p tcp -m multiport --dports "$ports" -m comment --comment dtunnel-multiport -j ACCEPT)
+    rule=(-i "$iface" -p tcp -m multiport --dports "$ports" -m comment --comment lumex-multiport -j ACCEPT)
     if [[ $1 == remove ]]; then
       while iptables -w -C INPUT "${rule[@]}" 2>/dev/null; do iptables -w -D INPUT "${rule[@]}"; done
       exit 0
@@ -40,7 +40,7 @@ case ${1:-install} in
     rules=$(iptables -w -S INPUT)
     position=$(awk '/^-A INPUT / {n++} /^-A INPUT -j (DROP|REJECT)( |$)/ {print n; exit}' <<< "$rules")
     if iptables -w -C INPUT "${rule[@]}" 2>/dev/null; then
-      existing=$(awk '/^-A INPUT / {n++} /--comment "?dtunnel-multiport"? -j ACCEPT/ {print n; exit}' <<< "$rules")
+      existing=$(awk '/^-A INPUT / {n++} /--comment "?lumex-multiport"? -j ACCEPT/ {print n; exit}' <<< "$rules")
       if [[ -z $position || ( -n $existing && $existing -lt $position ) ]]; then exit 0; fi
       iptables -w -D INPUT "${rule[@]}"
     fi
@@ -51,7 +51,7 @@ case ${1:-install} in
     if [[ -x $plugin ]]; then "$plugin" remove; fi
     # A manual netfilter-persistent save may also have serialized our live rule.
     if [[ -f /etc/iptables/rules.v4 ]]; then
-      sed -i -E '/^-A INPUT .*--comment "?dtunnel-multiport"? -j ACCEPT$/d' /etc/iptables/rules.v4
+      sed -i -E '/^-A INPUT .*--comment "?lumex-multiport"? -j ACCEPT$/d' /etc/iptables/rules.v4
     fi
     rm -f "$plugin" "$iface_file"
     ;;

@@ -16,7 +16,7 @@ class ApkBuilder {
   }
 
   _builderDir() {
-    return process.env.DT_APK_BUILDER_DIR || '/var/lib/dtunnel/apk-build/dtunnel-mod';
+    return process.env.DT_APK_BUILDER_DIR || '/var/lib/lumex/apk-build/lumex-apk-builder';
   }
 
   // O build recebe apenas o que precisa. Antes o processo filho herdava todo o ambiente
@@ -31,13 +31,13 @@ class ApkBuilder {
   }
 
   _makeScript() {
-    return path.join(this._builderDir(), 'make_mod.sh');
+    return path.join(this._builderDir(), 'build_apk.sh');
   }
 
   _baseApk() {
     const dir = path.join(this._builderDir(), 'apk');
-    const configured = process.env.DT_APK_ORIG || path.join(dir, 'DTunnel_5.0.0.apk');
-    const versionOf = name => /^DTunnel[-_](\d+\.\d+\.\d+)(?:-[a-zA-Z0-9-]+)?\.apk$/.exec(name)?.[1];
+    const configured = process.env.DT_APK_ORIG || path.join(dir, 'LumeX-VPN-5.0.5.apk');
+    const versionOf = name => /^LumeX-VPN[-_](\d+\.\d+\.\d+)(?:-[a-zA-Z0-9-]+)?\.apk$/.exec(name)?.[1];
     const floor = versionOf(path.basename(configured));
     if (!floor || path.dirname(configured) !== dir || !fs.existsSync(dir)) return configured;
 
@@ -105,7 +105,7 @@ class ApkBuilder {
     );
 
     const id = 'build-' + crypto.randomBytes(6).toString('hex');
-    const outApk = path.join(builderDir, 'dist', 'dt_patched_signed.apk');
+    const outApk = path.join(builderDir, 'dist', 'LumeX-VPN.apk');
     const job = {
       id,
       status: 'running',
@@ -143,7 +143,7 @@ class ApkBuilder {
         job.status = 'done';
       } else {
         job.status = 'failed';
-        job.error = code === 0 ? 'APK assinado não foi gerado em dist/.' : `make_mod.sh saiu com código ${code}`;
+        job.error = code === 0 ? 'APK assinado não foi gerado em dist/.' : `build_apk.sh saiu com código ${code}`;
       }
     });
 

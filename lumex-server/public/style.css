@@ -9,8 +9,8 @@
   --text: #f1f5fd;
   --muted: #93a4c3;
   --muted-2: #6b7c9c;
-  --accent: #5b8cff;
-  --accent-2: #8b5cf6;
+  --accent: #ffce80;
+  --accent-2: #ffad36;
   --accent-soft: rgba(91, 140, 255, .14);
   --green: #2dd4a7;
   --red: #ff6b81;
@@ -347,7 +347,7 @@ a { color: inherit; }
 .btn.primary {
   border-color: transparent;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #fff;
+  color: #101c31;
   box-shadow: 0 6px 20px rgba(91, 140, 255, .28);
 }
 .btn.primary:hover { filter: brightness(1.08); }

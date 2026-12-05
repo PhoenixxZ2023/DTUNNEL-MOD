@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo "Execute como root." >&2; exit 1; }
-repo=/opt/dtunnel-repo
-app=/opt/dtunnel-server
-unit=dtunnel-server
+repo=/opt/lumex-repo
+app=/opt/lumex-server
+unit=lumex-server
 url=https://github.com/PhoenixxZ2023/DTUNNEL-MOD.git
-ref=${DTUNNEL_REF:-main}
+ref=${LUMEX_REF:-feat/lumex-vpn}
 [[ -f "$app/src/server.js" ]] || { echo "Instale o painel pela opção 01 antes de atualizar."; exit 1; }
-exec 9>/run/lock/dtunnel-update.lock
+exec 9>/run/lock/lumex-update.lock
 flock -n 9 || { echo "Já existe uma atualização em andamento."; exit 1; }
-builder=/var/lib/dtunnel/apk-build/dtunnel-mod
-if [[ -r /etc/dtunnel-apk-build.env ]]; then
-  configured=$(sed -n 's/^DT_APK_BUILDER_DIR=//p' /etc/dtunnel-apk-build.env | tail -1)
+builder=/var/lib/lumex/apk-build/lumex-apk-builder
+if [[ -r /etc/lumex-apk-build.env ]]; then
+  configured=$(sed -n 's/^DT_APK_BUILDER_DIR=//p' /etc/lumex-apk-build.env | tail -1)
   configured=${configured%\"}; configured=${configured#\"}
   configured=${configured%\'}; configured=${configured#\'}
   builder=${configured:-$builder}
 fi
-[[ -f "$builder/make_mod.sh" ]] || { echo "Compilador instalado não encontrado em $builder."; exit 1; }
+[[ -f "$builder/build_apk.sh" ]] || { echo "Compilador instalado não encontrado em $builder."; exit 1; }
 
-stage=$(mktemp -d /opt/.dtunnel-update.XXXXXXXX)
+stage=$(mktemp -d /opt/.lumex-update.XXXXXXXX)
 saved=()
 targets=()
 was_active=0
@@ -58,9 +58,9 @@ git -C "$stage/repo" remote add origin "$url"
 git -C "$stage/repo" fetch -q --depth=1 origin "$ref"
 git -C "$stage/repo" checkout -q --detach FETCH_HEAD
 commit=$(git -C "$stage/repo" rev-parse HEAD)
-if [[ -f "$repo/.dtunnel-installed" ]] && [[ $(cat "$repo/.dtunnel-installed") == "$commit" ]]; then
-  if [[ ${DTUNNEL_MULTIPORT:-0} == 1 || -f /etc/dtunnel-multiport.interface ]]; then
-    bash "$repo/dtunnel-server/multiport.sh" install
+if [[ -f "$repo/.lumex-installed" ]] && [[ $(cat "$repo/.lumex-installed") == "$commit" ]]; then
+  if [[ ${LUMEX_MULTIPORT:-0} == 1 || -f /etc/lumex-multiport.interface ]]; then
+    bash "$repo/lumex-server/multiport.sh" install
   fi
   echo "Painel atualizado no commit $commit."
   exit 0
@@ -71,10 +71,10 @@ new="$stage/repo"
 mkdir "$stage/app"
 parts=(src public protos templates package.json node_modules)
 for part in src public protos templates package.json; do
-  cp -a "$new/dtunnel-server/$part" "$stage/app/"
+  cp -a "$new/lumex-server/$part" "$stage/app/"
 done
-if [[ -f "$new/dtunnel-server/package-lock.json" ]]; then
-  cp "$new/dtunnel-server/package-lock.json" "$stage/app/"
+if [[ -f "$new/lumex-server/package-lock.json" ]]; then
+  cp "$new/lumex-server/package-lock.json" "$stage/app/"
   (cd "$stage/app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
 else
   (cd "$stage/app" && npm install --omit=dev --ignore-scripts --no-audit --no-fund)
@@ -82,9 +82,9 @@ fi
 if [[ -f "$stage/app/package-lock.json" ]]; then parts+=(package-lock.json); fi
 node --check "$stage/app/src/server.js"
 bash -n "$new/menu.sh"
-bash -n "$new/dtunnel-mod/make_mod.sh"
-chmod +x "$new/menu.sh" "$new/dtunnel-mod/make_mod.sh"
-echo "$commit" > "$new/.dtunnel-installed"
+bash -n "$new/lumex-apk-builder/build_apk.sh"
+chmod +x "$new/menu.sh" "$new/lumex-apk-builder/build_apk.sh"
+echo "$commit" > "$new/.lumex-installed"
 mkdir "$stage/old"
 replace() {
   local src=$1 dst=$2 old="$stage/old/${#targets[@]}"
@@ -98,8 +98,8 @@ replace() {
   fi
   mv -T -- "$src" "$dst"
 }
-if [[ ${DTUNNEL_MULTIPORT:-0} == 1 || -f /etc/dtunnel-multiport.interface ]]; then
-  bash "$new/dtunnel-server/multiport.sh" install
+if [[ ${LUMEX_MULTIPORT:-0} == 1 || -f /etc/lumex-multiport.interface ]]; then
+  bash "$new/lumex-server/multiport.sh" install
 fi
 # O serviço é interrompido apenas após o download e a instalação das dependências.
 if systemctl is-active --quiet "$unit"; then was_active=1; fi
@@ -107,7 +107,7 @@ systemctl stop "$unit"
 stopped=1
 for part in "${parts[@]}"; do replace "$stage/app/$part" "$app/$part"; done
 # Só o código do compilador é promovido. Bases, certs, dist e work ficam na VPS.
-for part in "$new"/dtunnel-mod/*.sh "$new"/dtunnel-mod/patch; do
+for part in "$new"/lumex-apk-builder/*.sh "$new"/lumex-apk-builder/patch; do
   name=${part##*/}
   cp -a "$part" "$stage/$name"
   replace "$stage/$name" "$builder/$name"

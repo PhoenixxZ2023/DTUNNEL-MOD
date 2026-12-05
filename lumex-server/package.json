@@ -1,8 +1,8 @@
 {
-  "name": "dtunnel-server",
+  "name": "lumex-server",
   "version": "1.2.0",
   "private": true,
-  "description": "Servidor gRPC e Painel Web administrativo para DTunnel",
+  "description": "Servidor gRPC e Painel Web administrativo para LumeX",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js"
