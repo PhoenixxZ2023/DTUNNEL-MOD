@@ -48,7 +48,7 @@ Painel LumeX/
 │   ├── src/                     # Backend gRPC/HTTP, autenticação, criptografia e builder
 │   └── templates/               # Modelos de ambiente (.env) e dados iniciais (JSON)
 └── lumex-apk-builder/                 # Ferramentas de patch e assinatura do APK Android
-    ├── apk/                     # Coloque aqui o APK base (LumeX-VPN-5.0.5.apk)
+    ├── apk/                     # Coloque aqui o APK base (LumeX-VPN-5.0.6.apk)
     ├── patch/patch_apk.py       # Patch de endpoint, Network Security Config, CA e chave pública ECDSA
     ├── sync_keys.sh             # Sincronização das chaves públicas da VPS via SCP
     └── build_apk.sh              # Descompilação, patch, zipalign e assinatura com apksigner
@@ -71,7 +71,7 @@ Painel LumeX/
 
 ### Opção 1: Direto pelo Painel Web (na própria VPS)
 1. Na instalação pelo menu (`lumex` → opção `01`), responda **`S`** para instalar o ambiente de Build APK.
-2. Envie o APK original para `/var/lib/lumex/apk-build/lumex-apk-builder/apk/LumeX-VPN-5.0.5.apk` (`chown lumex:lumex` no arquivo).
+2. Envie o APK original para `/var/lib/lumex/apk-build/lumex-apk-builder/apk/LumeX-VPN-5.0.6.apk` (`chown lumex:lumex` no arquivo).
 3. Preencha keystore (`.jks`), alias e **senha obrigatória** (`DT_APK_SIGNING_KEY_PASS`, sem valor padrão) em `/etc/lumex-apk-build.env` e reinicie o serviço.
 4. No painel web, acesse **Build APK** e clique em **Gerar APK agora**.
 

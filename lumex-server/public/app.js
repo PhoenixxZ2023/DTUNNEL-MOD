@@ -208,10 +208,14 @@
     updateDirtyBar();
   }
 
+  let homeUrlHint = 'https://seu-dominio.com';
   async function loadStatus() {
     const el = $('#status');
     try {
       const s = await api('/api/status');
+      if (s.host && s.host !== '0.0.0.0' && s.host !== '::') {
+        homeUrlHint = 'https://' + s.host;
+      }
       const grpc = s.grpc;
       const active = typeof grpc === 'object' && grpc !== null
         ? !!grpc.active
@@ -724,6 +728,8 @@
 
   function appConfigLabel(row) {
     const name = String(row.name || 'Opção sem nome');
+    if (name === 'APP_HOME_URL') return 'URL da página inicial';
+    if (name === 'APP_TERMS_URL') return 'URL dos termos de uso';
     const clean = name.replace(/^APP_(NATIVE_)?/, '').replace(/_/g, ' ').trim();
     return clean ? clean.toLowerCase().replace(/(^|\s)\S/g, (c) => c.toUpperCase()) : name;
   }
@@ -732,6 +738,10 @@
     const type = String(row.type || '').toUpperCase();
     const value = row.value;
     const key = 'value';
+    if (row.name === 'APP_HOME_URL' || row.name === 'APP_TERMS_URL') {
+      const hint = row.name === 'APP_HOME_URL' ? homeUrlHint : homeUrlHint + '/termos';
+      return `<label><input class="app-value-input" type="url" data-key="value" data-kind="string" aria-label="${esc(appConfigLabel(row))}" placeholder="${esc(hint)}" value="${esc(value || '')}"><small>Opcional. Deixe vazio para ocultar no tema padrão.</small></label>`;
+    }
     if (type === 'BOOLEAN' || typeof value === 'boolean') {
       return `<label class="app-toggle"><input type="checkbox" data-key="${key}" data-kind="bool" ${value ? 'checked' : ''}><span class="app-toggle-track"></span><span class="app-toggle-label">${value ? 'Ativado' : 'Desativado'}</span></label>`;
     }
